@@ -7,6 +7,11 @@
   "display": "standalone",
   "background_color": "#f7f4ee",
   "theme_color": "#1f4434",
+  "shortcuts": [
+    {"name": "Take attendance", "short_name": "Attendance", "url": "/#attendance", "icons": [{"src": "/radari-icon-192.png", "sizes": "192x192"}]},
+    {"name": "Enter marks", "short_name": "Marks", "url": "/#grading", "icons": [{"src": "/radari-icon-192.png", "sizes": "192x192"}]},
+    {"name": "Lesson plans", "short_name": "Lessons", "url": "/#lessons", "icons": [{"src": "/radari-icon-192.png", "sizes": "192x192"}]}
+  ],
   "icons": [
     {
       "src": "/radari-icon-192.png",

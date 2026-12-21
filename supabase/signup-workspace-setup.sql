@@ -37,7 +37,13 @@ begin
     select id into _school
     from public.schools
     where school_code = new.raw_user_meta_data->>'school_code';
-    _role := coalesce((new.raw_user_meta_data->>'role')::app_role, 'parent');
+    -- Only the server-side staff invitation function may assign a staff role.
+    -- Public school-code signup is always a parent account.
+    if nullif(new.raw_user_meta_data->>'invited_by', '') is not null then
+      _role := coalesce((new.raw_user_meta_data->>'role')::app_role, 'teacher');
+    else
+      _role := 'parent';
+    end if;
   end if;
 
   insert into public.users (id, school_id, full_name, email, phone, role)

@@ -330,7 +330,11 @@ language plpgsql security definer set search_path = public as $$
 declare _school uuid; _role app_role;
 begin
   select id into _school from public.schools where school_code = new.raw_user_meta_data->>'school_code';
-  _role := coalesce((new.raw_user_meta_data->>'role')::app_role, 'parent');
+  if nullif(new.raw_user_meta_data->>'invited_by', '') is not null then
+    _role := coalesce((new.raw_user_meta_data->>'role')::app_role, 'teacher');
+  else
+    _role := 'parent';
+  end if;
   insert into public.users (id, school_id, full_name, email, phone, role)
   values (new.id, _school, new.raw_user_meta_data->>'full_name', new.email,
           new.raw_user_meta_data->>'phone', _role);
@@ -504,6 +508,42 @@ on conflict (school_code) do nothing;
     .pwd-check span{display:inline-flex;align-items:center;gap:.25rem;margin-right:.85rem}
     .pwd-check span.ok{color:var(--green)}
     .form-link{font-size:.82rem;text-align:right;display:block;margin-top:-.4rem;margin-bottom:1rem}
+    .password-wrap{position:relative}
+    .password-wrap input{padding-right:4.6rem}
+    .password-toggle{position:absolute;right:.45rem;top:50%;transform:translateY(-50%);border:0;background:transparent;color:var(--green);font-weight:700;cursor:pointer;padding:.45rem}
+    .auth-options{display:flex;justify-content:space-between;gap:.75rem;align-items:center;margin-top:-.35rem}
+    .auth-options label{display:flex;align-items:center;gap:.4rem;margin:0;font-size:.8rem}
+    .auth-options input{width:auto}
+
+    /* TEACHER EXPERIENCE */
+    .today-actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.7rem;margin:1rem 0}
+    .today-action{min-height:96px;border:1px solid var(--stone-2);border-radius:12px;background:#fff;padding:.85rem;text-align:left;cursor:pointer;color:var(--ink);box-shadow:0 8px 22px rgba(31,68,52,.05)}
+    .today-action:hover{border-color:var(--green);background:var(--green-50)}
+    .today-action i{display:block;font-size:1.35rem;color:var(--green);margin-bottom:.4rem}
+    .today-action b,.today-action span{display:block}
+    .today-action span{font-size:.76rem;color:var(--muted);margin-top:.15rem}
+    .save-state{display:inline-flex;align-items:center;gap:.35rem;font-size:.76rem;color:var(--muted);min-height:24px}
+    .save-state.saved{color:var(--green)}
+    .save-state.error{color:var(--terracotta)}
+    .progress-track{height:8px;border-radius:99px;background:var(--stone);overflow:hidden}
+    .progress-track>span{display:block;height:100%;background:var(--green);transition:width .2s ease}
+    .onboarding-overlay{position:fixed;inset:0;z-index:1200;background:rgba(12,30,22,.68);display:grid;place-items:center;padding:1rem}
+    .onboarding-card{width:min(620px,100%);max-height:92vh;overflow:auto;background:var(--bg);border-radius:16px;padding:1.25rem;box-shadow:0 30px 80px rgba(0,0,0,.32)}
+    .onboarding-steps{display:grid;gap:.55rem;margin:1rem 0}
+    .onboarding-step{display:flex;gap:.7rem;align-items:flex-start;padding:.7rem;border:1px solid var(--stone-2);border-radius:10px;background:#fff}
+    .onboarding-step i{color:var(--green);font-size:1.2rem;margin-top:.05rem}
+    .offline-banner{display:none;position:sticky;top:0;z-index:70;background:#7c2d12;color:#fff;text-align:center;padding:.4rem .75rem;font-size:.8rem;font-weight:700}
+    .offline-banner.show{display:block}
+    .kbd-hint{font-size:.74rem;color:var(--muted);margin-top:.4rem}
+    .teacher-quickbar{display:none}
+    @media(max-width:800px){.today-actions{grid-template-columns:repeat(2,minmax(0,1fr))}.today-action{min-height:88px}}
+    @media(max-width:720px){
+      .teacher-quickbar{position:fixed;display:grid;grid-template-columns:repeat(4,1fr);left:.55rem;right:.55rem;bottom:.55rem;z-index:85;background:#fff;border:1px solid var(--stone-2);border-radius:14px;box-shadow:0 16px 40px rgba(17,42,31,.22);padding:.35rem}
+      .teacher-quickbar button{border:0;background:transparent;color:var(--ink-2);font-size:.67rem;padding:.35rem .15rem;cursor:pointer}
+      .teacher-quickbar i{display:block;color:var(--green);font-size:1.2rem;margin-bottom:.1rem}
+      .content-wrap main{padding-bottom:5.5rem}
+    }
+    @media(max-width:520px){.today-actions{grid-template-columns:1fr 1fr;gap:.5rem}.today-action{padding:.7rem}.auth-options{align-items:flex-start;flex-direction:column}}
 
     /* PUBLIC LANDING */
     .landing{min-height:100vh;background:#fbf8ef;color:var(--ink)}
@@ -1067,6 +1107,7 @@ function buildStrandPicker(container, strands, selectedId, onChange){
     <input type="hidden" class="sp-val" value="${current?current.id:''}">
     <div class="strand-dropdown sp-drop"></div>
   </div>`;
+  if(role==='teacher') document.body.insertAdjacentHTML('beforeend',`<div class="teacher-quickbar" aria-label="Teacher quick actions"><button data-quick-route="attendance"><i class="ti ti-calendar-check"></i>Attendance</button><button data-quick-route="grading"><i class="ti ti-clipboard-check"></i>Marks</button><button data-quick-route="lessons"><i class="ti ti-book-2"></i>Lessons</button><button data-quick-route="assignments"><i class="ti ti-notebook"></i>Work</button></div>`);
 
   const inp=container.querySelector('.sp-input');
   const hid=container.querySelector('.sp-val');
@@ -1239,22 +1280,40 @@ function viewLogin(){
       <div class="mobile-brand"><div class="brand-mark" style="color:var(--green)">${APP_NAME}</div><div class="muted small">${TAGLINE}</div></div>
       <h2 style="margin-bottom:1.25rem">Sign in</h2>
       <form id="loginForm" class="stack" novalidate>
-        <div class="field"><label>Email address</label><input name="email" type="email" required></div>
-        <div class="field"><label>Password</label><input name="password" type="password" required></div>
-        <a href="#" id="toForgot" class="form-link">Forgot password</a>
+        <div class="field"><label>Email address</label><input name="email" id="loginEmail" type="email" autocomplete="email" value="${esc(localStorage.getItem('radari_remembered_email')||'')}" required></div>
+        <div class="field"><label>Password</label><div class="password-wrap"><input name="password" id="loginPassword" type="password" autocomplete="current-password" required><button class="password-toggle" id="togglePassword" type="button">Show</button></div></div>
+        <div class="auth-options"><label><input id="rememberEmail" type="checkbox" ${localStorage.getItem('radari_remembered_email')?'checked':''}> Remember my email</label><a href="#" id="toForgot" class="form-link" style="margin:0">Forgot password?</a></div>
         <button class="btn primary block" type="submit" id="loginBtn">Sign in</button>
       </form>
       <div class="divider">or</div>
+      <button class="btn secondary block" id="magicLogin">Email me a sign-in link</button>
+      <button class="btn secondary block" id="phoneLogin" style="margin-top:.6rem">Sign in with phone code</button>
       <button class="btn secondary block" id="toSignup">Create an account</button>
     </div></div>
   </div>`;
   $('#toSignup').onclick = viewSignup;
   $('#toForgot').onclick = (e)=>{e.preventDefault();viewForgot();};
+  $('#togglePassword').onclick=()=>{
+    const inp=$('#loginPassword');
+    inp.type=inp.type==='password'?'text':'password';
+    $('#togglePassword').textContent=inp.type==='password'?'Show':'Hide';
+  };
+  $('#magicLogin').onclick=async()=>{
+    const email=$('#loginEmail').value.trim();
+    if(!email){ toast('Enter your email address first.',true); $('#loginEmail').focus(); return; }
+    const btn=$('#magicLogin'); btn.disabled=true; btn.textContent='Sending link...';
+    const {error}=await sb.auth.signInWithOtp({email,options:{emailRedirectTo:window.location.href.split('#')[0]}});
+    btn.disabled=false; btn.textContent='Email me a sign-in link';
+    toast(error?error.message:'Sign-in link sent. Check your inbox.',!!error);
+  };
+  $('#phoneLogin').onclick=viewPhoneLogin;
   wireInstallButton();
   $('#loginForm').onsubmit = async (e)=>{
     e.preventDefault();
     const btn=$('#loginBtn'); btn.disabled=true; btn.textContent='Signing in';
     const f=new FormData(e.target);
+    if($('#rememberEmail').checked) localStorage.setItem('radari_remembered_email',String(f.get('email')||''));
+    else localStorage.removeItem('radari_remembered_email');
     const { error } = await sb.auth.signInWithPassword({ email:f.get('email'), password:f.get('password') });
     btn.disabled=false; btn.textContent='Sign in';
     if(error){
@@ -1262,6 +1321,30 @@ function viewLogin(){
       else toast(error.message, true);
       return;
     }
+    await boot();
+  };
+}
+
+function viewPhoneLogin(){
+  document.body.innerHTML=`<div id="progress"></div><div id="toast" class="toast"></div><div class="auth">${brandPanel()}
+    <div class="auth-form"><div class="inner"><div class="mobile-brand"><div class="brand-mark" style="color:var(--green)">${APP_NAME}</div></div>
+      <h2>Sign in with phone</h2><p class="small muted">Use the phone number saved on your account. SMS sign-in must be enabled by Radari support.</p>
+      <form id="phoneOtpForm" class="stack"><div class="field"><label>Phone number</label><input name="phone" type="tel" autocomplete="tel" placeholder="+2547XXXXXXXX" required></div><button class="btn primary block">Send code</button></form>
+      <form id="verifyOtpForm" class="stack" style="display:none;margin-top:1rem"><div class="field"><label>6-digit code</label><input name="token" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></div><button class="btn primary block">Verify and sign in</button></form>
+      <button id="phoneBack" class="btn secondary block" style="margin-top:1rem">Back to sign in</button>
+    </div></div></div>`;
+  let phone='';
+  $('#phoneBack').onclick=viewLogin;
+  $('#phoneOtpForm').onsubmit=async e=>{
+    e.preventDefault(); phone=String(new FormData(e.target).get('phone')||'').replace(/^0/,'+254');
+    const {error}=await sb.auth.signInWithOtp({phone});
+    if(error){ toast(error.message,true); return; }
+    $('#verifyOtpForm').style.display='block'; toast('Code sent. Enter it below.');
+  };
+  $('#verifyOtpForm').onsubmit=async e=>{
+    e.preventDefault(); const token=String(new FormData(e.target).get('token')||'');
+    const {error}=await sb.auth.verifyOtp({phone,token,type:'sms'});
+    if(error){ toast(error.message,true); return; }
     await boot();
   };
 }
@@ -1301,9 +1384,8 @@ function viewSignup(){
         <div class="field" id="roleWrap"><label>I am a</label>
           <select name="role" id="signupRole">
             <option value="parent">Parent</option>
-            <option value="teacher">Teacher</option>
-            <option value="headteacher">Headteacher</option>
           </select>
+          <div class="small muted" style="margin-top:.35rem">School staff should use the secure invitation sent by their administrator.</div>
         </div>
         <div class="field"><label>Password</label><input name="password" type="password" id="pwd" required>
           <div class="pwd-check" id="pwdCheck">
@@ -1329,7 +1411,7 @@ function viewSignup(){
     $('#schoolCode').required = type==='join_school';
     $('#schoolName').required = type!=='join_school';
     if(type==='join_school'){
-      $('#signupHint').textContent = 'Use this when a school has already registered and shared its school code with you.';
+      $('#signupHint').textContent = 'For parents joining a registered school. Teachers and staff should open the secure invitation from their school administrator.';
       $('#signupRole').disabled = false;
     }else if(type==='school_owner'){
       $('#signupHint').textContent = 'Use this when a headteacher, director, or school admin is opening Radari for the whole school.';
@@ -1356,6 +1438,7 @@ function viewSignup(){
     if(pwd!==f.get('password2')){ toast('Passwords do not match.', true); return; }
     const signupType=f.get('signup_type');
     let role=f.get('role');
+    if(signupType==='join_school') role='parent';
     if(signupType==='school_owner') role='admin';
     if(signupType==='individual_teacher') role='teacher';
     if(signupType==='join_school'){
@@ -1654,6 +1737,7 @@ function viewShell(){
   const role = state.profile?.role || 'parent';
   document.body.innerHTML = `
   <div id="progress"></div><div id="toast" class="toast"></div>
+  <div id="offlineBanner" class="offline-banner"><i class="ti ti-wifi-off"></i> You are offline. Changes will be kept on this device and synced when possible.</div>
   ${installButtonHtml()}
   <div class="shell">
     <div class="scrim" id="scrim"></div>
@@ -1684,8 +1768,67 @@ function viewShell(){
   $('#menuBtn').onclick = ()=>{ $('#sidebar').classList.add('open'); $('#scrim').classList.add('show'); };
   $('#scrim').onclick   = ()=>{ $('#sidebar').classList.remove('open'); $('#scrim').classList.remove('show'); };
   $$('.nav a').forEach(a=>a.onclick=(e)=>{e.preventDefault(); navigate(a.dataset.route);});
+  $$('[data-quick-route]').forEach(a=>a.onclick=()=>navigate(a.dataset.quickRoute));
   wireInstallButton();
+  updateOnlineState();
   render();
+}
+
+function updateOnlineState(){
+  $('#offlineBanner')?.classList.toggle('show',!navigator.onLine);
+}
+window.addEventListener('online',updateOnlineState);
+window.addEventListener('offline',updateOnlineState);
+
+function teacherPrefsKey(){ return `radari_teacher_prefs_${state.profile?.id||'teacher'}`; }
+function teacherPrefs(){
+  try{return JSON.parse(localStorage.getItem(teacherPrefsKey())||'{}');}catch(_){return {};}
+}
+function saveTeacherPrefs(patch={}){
+  const next={...teacherPrefs(),...patch};
+  localStorage.setItem(teacherPrefsKey(),JSON.stringify(next));
+  return next;
+}
+async function trackTeacherEvent(eventName,metadata={}){
+  if(state.profile?.role!=='teacher'||!state.profile?.school_id) return;
+  try{await sb.from('teacher_activity_events').insert({school_id:state.profile.school_id,user_id:state.profile.id,event_name:eventName,metadata});}catch(_){/* optional analytics table */}
+}
+window.addEventListener('error',e=>trackTeacherEvent('client_error',{message:String(e.message||'Unknown error').slice(0,300),source:String(e.filename||'').split('/').pop(),line:e.lineno||null}));
+window.addEventListener('unhandledrejection',e=>trackTeacherEvent('client_error',{message:String(e.reason?.message||e.reason||'Unhandled promise rejection').slice(0,300)}));
+function teacherOnboardingKey(){ return `radari_teacher_onboarded_${state.profile?.id||'teacher'}`; }
+function teacherNeedsOnboarding(){ return state.profile?.role==='teacher' && localStorage.getItem(teacherOnboardingKey())!=='yes'; }
+function showTeacherOnboarding(){
+  if(!teacherNeedsOnboarding() || $('#teacherOnboarding')) return;
+  const t=teacherAssignment();
+  const grades=assignedTeacherGrades();
+  const streams=assignedTeacherStreams();
+  const current=teacherPrefs();
+  document.body.insertAdjacentHTML('beforeend',`<div class="onboarding-overlay" id="teacherOnboarding"><div class="onboarding-card">
+    <div class="small muted">WELCOME TO RADARI</div><h2>Set up your teaching workspace</h2>
+    <p class="muted small">A quick setup means attendance and marks open on the right class every time.</p>
+    <div class="progress-track"><span style="width:25%" id="onboardProgress"></span></div>
+    <form id="teacherOnboardingForm" class="stack" style="margin-top:1rem">
+      <div class="row"><div class="col field"><label>Your name</label><input name="full_name" value="${esc(state.profile.full_name||t.full_name||'')}" required></div><div class="col field"><label>Phone</label><input name="phone" type="tel" value="${esc(state.profile.phone||t.phone||'')}"></div></div>
+      <div class="row"><div class="col field"><label>Usual class</label>${grades.length?`<select name="grade"><option value="">Choose class</option>${grades.map(g=>`<option ${current.grade===g?'selected':''}>${esc(g)}</option>`).join('')}</select>`:`<input name="grade" value="${esc(current.grade||'')}" placeholder="e.g. Grade 5">`}</div>
+      <div class="col field"><label>Usual stream</label>${streams.length?`<select name="stream"><option value="">All / none</option>${streams.map(s=>`<option ${current.stream===s?'selected':''}>${esc(s)}</option>`).join('')}</select>`:`<input name="stream" value="${esc(current.stream||'')}" placeholder="e.g. North">`}</div></div>
+      <div class="onboarding-steps">
+        <div class="onboarding-step"><i class="ti ti-check"></i><div><b>Teaching access</b><div class="small muted">${grades.length?`Assigned to ${esc(grades.join(', '))}`:'Your administrator still needs to assign classes and subjects.'}</div></div></div>
+        <div class="onboarding-step"><i class="ti ti-device-mobile"></i><div><b>Use Radari like an app</b><div class="small muted">Use the Install app button when it appears on your phone.</div></div></div>
+      </div>
+      <div style="display:flex;gap:.5rem;justify-content:flex-end;flex-wrap:wrap"><button type="button" class="btn secondary" id="onboardLater">Do this later</button><button class="btn primary">Save and open Today</button></div>
+    </form></div></div>`);
+  $('#teacherOnboardingForm').oninput=()=>$('#onboardProgress').style.width='75%';
+  $('#onboardLater').onclick=()=>$('#teacherOnboarding').remove();
+  $('#teacherOnboardingForm').onsubmit=async e=>{
+    e.preventDefault(); const f=Object.fromEntries(new FormData(e.target));
+    saveTeacherPrefs({grade:f.grade||'',stream:f.stream||''});
+    await sb.from('users').update({full_name:f.full_name,phone:f.phone||null}).eq('id',state.profile.id);
+    Object.assign(state.profile,{full_name:f.full_name,phone:f.phone||null});
+    localStorage.setItem(teacherOnboardingKey(),'yes');
+    trackTeacherEvent('onboarding_completed',{grade:f.grade||null,stream:f.stream||null});
+    $('#onboardProgress').style.width='100%';
+    $('#teacherOnboarding').remove(); toast('Your teacher workspace is ready.'); navigate('dashboard');
+  };
 }
 
 function navigate(route){
@@ -1857,16 +2000,26 @@ async function dashboardTeacher(m){
   state.teacherAssignment=tch||state.teacherAssignment;
   const DAYS=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
   const todayDay=DAYS[new Date().getDay()];
-  const [myTimetable,myPlans,myAssignments]=await Promise.all([
+  const [myTimetable,myPlans,myAssignments,todayAttendance]=await Promise.all([
     tch?sb.from('timetables').select('grade,stream,subject,day_of_week,start_time,end_time').eq('teacher_id',tch.id).order('start_time'):{data:[]},
     tch?sb.from('lesson_plans').select('id,grade,planned_topic,delivery_date,status').eq('teacher_id',tch.id).order('delivery_date',{ascending:false}).limit(5):{data:[]},
     tch?sb.from('assignments').select('id,title,grade,due_date').eq('teacher_id',tch.id).order('due_date',{ascending:false}).limit(5):{data:[]},
+    sb.from('student_attendance').select('student_id').eq('school_id',sid).eq('date',localDateISO()),
   ]);
   const todaySlots=(myTimetable.data||[]).filter(r=>r.day_of_week===todayDay);
+  const prefs=teacherPrefs();
+  const preferredClass=prefs.grade||tch?.class_teacher_grade||assignedTeacherGrades()[0]||'';
+  const preferredStream=prefs.stream||tch?.class_teacher_stream||assignedTeacherStreams()[0]||'';
   m.innerHTML=`
     <h1>Good ${new Date().getHours()<12?'morning':'afternoon'}, ${esc((state.profile.full_name||tch?.full_name||'').split(' ')[0])}.</h1>
     <p class="muted" style="margin-top:-.4rem;margin-bottom:1.75rem">${new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})}</p>
     ${!tch?`<div class="card" style="border:1px solid var(--amber);margin-bottom:1rem"><p class="muted small">Your account is not yet linked to a teacher record. Ask your school admin to link your account under Staff Management.</p></div>`:teacherAccessNotice()}
+    <div class="today-actions">
+      <button class="today-action" data-route="attendance"><i class="ti ti-calendar-check"></i><b>Take attendance</b><span>${(todayAttendance.data||[]).length?'Attendance started today':preferredClass?esc(`${preferredClass}${preferredStream?' '+preferredStream:''}`):'Open my class'}</span></button>
+      <button class="today-action" data-route="grading"><i class="ti ti-clipboard-check"></i><b>Enter marks</b><span>Continue recent grading</span></button>
+      <button class="today-action" data-route="lessons"><i class="ti ti-book-2"></i><b>Plan a lesson</b><span>${todaySlots.length} lesson${todaySlots.length===1?'':'s'} today</span></button>
+      <button class="today-action" data-route="assignments"><i class="ti ti-notebook"></i><b>Post assignment</b><span>Share class work</span></button>
+    </div>
     <div class="row" style="align-items:flex-start;gap:1.25rem">
       <div style="flex:2;min-width:0;display:flex;flex-direction:column;gap:1.25rem">
         <div class="card">
@@ -2667,11 +2820,12 @@ modules.attendance = async (m)=>{
   const teacherGrades=assignedTeacherGrades();
   const teacherStreams=assignedTeacherStreams();
   const gradeOptions=isSchoolTeacher() && teacherGrades.length ? teacherGrades : DEFAULT_GRADES;
+  const prefs=teacherPrefs();
   m.innerHTML = `<h1>Attendance</h1>
     ${teacherAccessNotice()}
     <div class="toolbar">
-      <div class="field"><label>Grade</label><select id="g"><option value="">All</option>${gradeOptions.map(g=>`<option>${esc(g)}</option>`).join('')}</select></div>
-      <div class="field"><label>Stream</label>${teacherStreams.length?`<select id="s"><option value="">All</option>${teacherStreams.map(s=>`<option>${esc(s)}</option>`).join('')}</select>`:`<input id="s" placeholder="optional">`}</div>
+      <div class="field"><label>Grade</label><select id="g"><option value="">All</option>${gradeOptions.map(g=>`<option ${prefs.grade===g?'selected':''}>${esc(g)}</option>`).join('')}</select></div>
+      <div class="field"><label>Stream</label>${teacherStreams.length?`<select id="s"><option value="">All</option>${teacherStreams.map(s=>`<option ${prefs.stream===s?'selected':''}>${esc(s)}</option>`).join('')}</select>`:`<input id="s" value="${esc(prefs.stream||'')}" placeholder="optional">`}</div>
       <div class="field"><label>Date</label><input id="d" type="date" value="${today}"></div>
       <div class="field"><label>From</label><input id="fromDate" type="date" value="${today}"></div>
       <div class="field"><label>To</label><input id="toDate" type="date" value="${today}"></div>
@@ -2700,13 +2854,38 @@ modules.attendance = async (m)=>{
           <td><button class="btn secondary att-history" type="button" data-id="${s.id}">View</button></td></tr>`;
       }).join('')}</tbody></table>
       <div id="attHistory"></div>
-      <div style="margin-top:1rem;display:flex;gap:.5rem;flex-wrap:wrap"><button class="btn primary" id="save">Save attendance</button><button class="btn secondary" id="downloadAttendance"><i class="ti ti-download"></i> Download sheet</button></div>
+      <div style="margin-top:1rem"><div class="progress-track"><span id="attendanceProgress" style="width:0"></span></div><div class="small muted" id="attendanceCount" style="margin-top:.3rem">0 of ${students.length} marked</div></div>
+      <div style="margin-top:1rem;display:flex;gap:.5rem;flex-wrap:wrap"><button class="btn secondary" id="markAllPresent"><i class="ti ti-checks"></i> Mark everyone present</button><button class="btn primary" id="save">Save attendance</button><button class="btn secondary" id="downloadAttendance"><i class="ti ti-download"></i> Download sheet</button><span id="attendanceSaveState" class="save-state">Changes save automatically</span></div>
       `:'<div class="empty"><i class="ti ti-calendar"></i><div>No learners match.</div></div>'}</div>`;
+    const updateProgress=()=>{
+      const count=a.querySelectorAll('tbody tr .score-btn.active').length;
+      $('#attendanceCount').textContent=`${count} of ${students.length} marked`;
+      $('#attendanceProgress').style.width=`${students.length?Math.round(count/students.length*100):0}%`;
+    };
+    let autoSaveTimer;
+    const saveRows=async(showToast=false)=>{
+      const rows=[...a.querySelectorAll('tbody tr')].map(tr=>({student_id:tr.dataset.id,school_id:sid,date,status:tr.querySelector('.score-btn.active')?.dataset.st,noted_by:state.profile.id})).filter(r=>r.status);
+      if(!rows.length) return;
+      const status=$('#attendanceSaveState'); status.textContent=navigator.onLine?'Saving...':'Saved offline'; status.className='save-state';
+      if(!navigator.onLine){ enqueueAttendance(rows); status.className='save-state saved'; return; }
+      const {error}=await sb.from('student_attendance').upsert(rows,{onConflict:'student_id,date'});
+      if(error){ enqueueAttendance(rows); status.textContent='Will retry automatically'; status.className='save-state error'; return; }
+      status.textContent=`Saved ${new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}`; status.className='save-state saved';
+      trackTeacherEvent('attendance_saved',{date,grade:grade||null,stream:stream||null,count:rows.length});
+      rows.forEach(r=>a.querySelector(`tr[data-id="${r.student_id}"]`)?.classList.add('marked'));
+      if(showToast) toast('Attendance saved');
+    };
     a.querySelectorAll('.score-btn').forEach(b=>b.onclick=()=>{
       b.parentNode.querySelectorAll('.score-btn').forEach(x=>x.classList.remove('active'));
       b.classList.add('active');
       b.closest('tr')?.classList.add('marked');
+      updateProgress(); clearTimeout(autoSaveTimer); autoSaveTimer=setTimeout(()=>saveRows(false),650);
     });
+    $('#markAllPresent').onclick=()=>{
+      a.querySelectorAll('tbody tr').forEach(tr=>{tr.querySelectorAll('.score-btn').forEach(x=>x.classList.toggle('active',x.dataset.st==='present'));tr.classList.add('marked');});
+      updateProgress(); clearTimeout(autoSaveTimer); autoSaveTimer=setTimeout(()=>saveRows(false),350);
+    };
+    updateProgress();
     a.querySelectorAll('.att-history').forEach(btn=>btn.onclick=()=>{
       const learner=students.find(s=>s.id===btn.dataset.id);
       showAttendanceHistory(learner, $('#fromDate').value||date, $('#toDate').value||date);
@@ -2727,10 +2906,7 @@ modules.attendance = async (m)=>{
         const st = tr.querySelector('.score-btn.active')?.dataset.st;
         return { student_id:tr.dataset.id, school_id:sid, date, status:st, noted_by:state.profile.id };
       });
-      const { error } = await sb.from('student_attendance').upsert(rows, { onConflict:'student_id,date' });
-      if(error){ toast(error.message,true); return; }
-      toast('Attendance saved');
-      $$('#att tbody tr').forEach(tr=>tr.classList.add('marked'));
+      await saveRows(true);
     };
   };
   $('#downloadRange').onclick=async()=>{
@@ -2750,6 +2926,7 @@ modules.attendance = async (m)=>{
     students.forEach(s=>rows.push([s.full_name||'',s.admission_number||'',s.grade||'',s.stream||'',...dates.map(d=>map[`${s.id}_${d}`]||'')]));
     const ws=XLSX.utils.aoa_to_sheet(rows); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Attendance range'); XLSX.writeFile(wb,`attendance-${from}-to-${to}.xlsx`);
   };
+  if(prefs.grade){ setTimeout(()=>$('#load')?.click(),0); }
 };
 
 async function showAttendanceHistory(student, from, to){
@@ -3081,6 +3258,7 @@ function wireRubricBadges(){
 
 modules.grading = async (m)=>{
   const sid=state.profile.school_id;
+  const prefs=teacherPrefs();
   const TESTS=['First Test','Second Test','Third Test'];
   const [{data:allStudents=[]},{data:allStrands=[]}]=await Promise.all([
     sb.from('students').select('grade,stream').eq('school_id',sid),
@@ -3105,19 +3283,19 @@ modules.grading = async (m)=>{
     <div class="card" style="margin-bottom:1rem">
       <div class="toolbar">
         <div class="field"><label>Grade</label>
-          <select id="g">${GRADES.map(g=>`<option>${esc(g)}</option>`).join('')}</select></div>
+          <select id="g">${GRADES.map(g=>`<option ${prefs.grade===g?'selected':''}>${esc(g)}</option>`).join('')}</select></div>
         <div class="field"><label>Stream</label>
-          ${isSchoolTeacher()&&teacherStreams.length?`<select id="s"><option value="">All</option>${teacherStreams.map(s=>`<option>${esc(s)}</option>`).join('')}</select>`:`<input id="s" placeholder="A, B or blank">`}</div>
+          ${isSchoolTeacher()&&teacherStreams.length?`<select id="s"><option value="">All</option>${teacherStreams.map(s=>`<option ${prefs.stream===s?'selected':''}>${esc(s)}</option>`).join('')}</select>`:`<input id="s" value="${esc(prefs.stream||'')}" placeholder="A, B or blank">`}</div>
         <div class="field"><label>Test</label>
           <select id="testSel">
-            <option value="1">First Test</option>
-            <option value="2">Second Test</option>
-            <option value="3">Third Test</option>
+            <option value="1" ${String(prefs.test||1)==='1'?'selected':''}>First Test</option>
+            <option value="2" ${String(prefs.test)==='2'?'selected':''}>Second Test</option>
+            <option value="3" ${String(prefs.test)==='3'?'selected':''}>Third Test</option>
           </select></div>
         <div class="field"><label>Term</label>
-          <select id="t"><option value="1">Term 1</option><option value="2">Term 2</option><option value="3">Term 3</option></select></div>
+          <select id="t"><option value="1" ${String(prefs.term||1)==='1'?'selected':''}>Term 1</option><option value="2" ${String(prefs.term)==='2'?'selected':''}>Term 2</option><option value="3" ${String(prefs.term)==='3'?'selected':''}>Term 3</option></select></div>
         <div class="field"><label>Year</label>
-          <input id="y" type="number" value="${new Date().getFullYear()}"></div>
+          <input id="y" type="number" value="${prefs.year||new Date().getFullYear()}"></div>
       </div>
       <button class="btn primary" id="load" style="width:100%">
         <i class="ti ti-table"></i> Load class</button>
@@ -3132,6 +3310,7 @@ modules.grading = async (m)=>{
   $('#load').onclick=async()=>{
     const grade=$('#g').value, stream=$('#s').value.trim(),
           testNum=+$('#testSel').value, term=+$('#t').value, year=+$('#y').value;
+    saveTeacherPrefs({grade,stream,test:testNum,term,year});
     const testLabel=TESTS[testNum-1];
     const learningAreas=schoolLearningAreas(grade, allStrands);
 
@@ -3227,7 +3406,10 @@ modules.grading = async (m)=>{
             </select>
             <button class="btn secondary" id="downloadGradesPdf"><i class="ti ti-file-type-pdf"></i> Download PDF</button>
             <button class="btn secondary" id="downloadGrades"><i class="ti ti-download"></i> Download Excel</button>
+            <button class="btn secondary" id="pasteMarks"><i class="ti ti-clipboard"></i> Paste Excel marks</button>
+            <button class="btn secondary" id="undoGrade" disabled><i class="ti ti-arrow-back-up"></i> Undo</button>
             <button class="btn primary" id="saveGrades"><i class="ti ti-device-floppy"></i> Save</button>
+            <span id="gradingSaveState" class="save-state">Draft ready</span>
           </div>
         </div>
         <div class="field" style="margin-bottom:.75rem">
@@ -3252,20 +3434,73 @@ modules.grading = async (m)=>{
           </table>
         </div>
         <div class="small muted" style="margin-top:.5rem">Enter learner marks using the subject totals above. Rubric and percentage update live. Blank cells are skipped on save.</div>
+        <div class="kbd-hint">Tip: paste rows copied from Excel, or use Enter and arrow keys to move between mark cells. Drafts are kept on this device until saved.</div>
       </div>`;
 
     // Student filter
     $('#stuFilter').oninput=e=>{
       const q=e.target.value.toLowerCase();
-      visibleStudents=q?students.filter(s=>(s.full_name||'').toLowerCase().includes(q)||(s.admission_number||'').toLowerCase().includes(q)):students;
-      renderVisibleGradeRows();
+      students.forEach(s=>{
+        const match=!q||(s.full_name||'').toLowerCase().includes(q)||(s.admission_number||'').toLowerCase().includes(q);
+        const row=document.querySelector(`#gradeTable tr[data-sid="${s.id}"]`); if(row) row.style.display=match?'':'none';
+      });
     };
 
     wireRubricBadges();
+    const draftKey=`radari_grading_draft_${sid}_${grade}_${stream||'all'}_${testNum}_${term}_${year}`;
+    let draftTimer;
+    const undoStack=[];
+    const gradeInputs=()=>[...document.querySelectorAll('#gradeTable .pct-inp')];
+    const saveDraft=()=>{
+      const values={}; gradeInputs().forEach(inp=>values[`${inp.closest('tr').dataset.sid}__${inp.dataset.la}`]=inp.value);
+      localStorage.setItem(draftKey,JSON.stringify(values));
+      const el=$('#gradingSaveState'); if(el){el.textContent='Draft saved on device';el.className='save-state saved';}
+    };
+    const restoreDraft=()=>{
+      let values={}; try{values=JSON.parse(localStorage.getItem(draftKey)||'{}');}catch(_){values={};}
+      gradeInputs().forEach(inp=>{const key=`${inp.closest('tr').dataset.sid}__${inp.dataset.la}`;if(Object.prototype.hasOwnProperty.call(values,key)) inp.value=values[key];});
+      gradeInputs().forEach(inp=>inp.dispatchEvent(new Event('input',{bubbles:true})));
+      if(Object.keys(values).length){const el=$('#gradingSaveState');el.textContent='Draft restored';el.className='save-state saved';}
+    };
+    const wireGradeEntry=()=>gradeInputs().forEach((inp,index)=>{
+      inp.dataset.previousValue=inp.value;
+      inp.addEventListener('input',()=>{const el=$('#gradingSaveState');if(el){el.textContent='Saving draft...';el.className='save-state';}clearTimeout(draftTimer);draftTimer=setTimeout(saveDraft,300);});
+      inp.addEventListener('change',()=>{if(inp.dataset.previousValue!==inp.value){undoStack.push({sid:inp.closest('tr').dataset.sid,la:inp.dataset.la,value:inp.dataset.previousValue});$('#undoGrade').disabled=false;inp.dataset.previousValue=inp.value;}});
+      inp.addEventListener('keydown',e=>{
+        const inputs=gradeInputs(); const cols=displayAreas.length;
+        let next=index;
+        if(e.key==='Enter'||e.key==='ArrowDown') next=index+cols;
+        else if(e.key==='ArrowUp') next=index-cols;
+        else if(e.key==='ArrowRight'&&inp.selectionStart===inp.value.length) next=index+1;
+        else if(e.key==='ArrowLeft'&&inp.selectionStart===0) next=index-1;
+        else return;
+        if(inputs[next]){e.preventDefault();inputs[next].focus();inputs[next].select();}
+      });
+    });
+    restoreDraft(); wireGradeEntry();
+    const pasteGrid=text=>{
+      const rows=String(text||'').trim().split(/\r?\n/).map(r=>r.split('\t'));
+      const inputs=gradeInputs(); const cols=displayAreas.length;
+      rows.forEach((row,ri)=>row.forEach((value,ci)=>{const inp=inputs[ri*cols+ci];if(inp) inp.value=String(value).trim();}));
+      inputs.forEach(inp=>inp.dispatchEvent(new Event('input',{bubbles:true})));
+      toast(`Pasted marks into ${Math.min(rows.length,students.length)} learner row${rows.length===1?'':'s'}.`);
+    };
+    $('#pasteMarks').onclick=async()=>{
+      try{pasteGrid(await navigator.clipboard.readText());}
+      catch(_){const text=prompt('Paste the cells copied from Excel here:');if(text) pasteGrid(text);}
+    };
+    $('#undoGrade').onclick=()=>{
+      const last=undoStack.pop(); if(!last) return;
+      const inp=document.querySelector(`#gradeTable tr[data-sid="${last.sid}"] .pct-inp[data-la="${CSS.escape(last.la)}"]`);
+      if(inp){inp.value=last.value;inp.dataset.previousValue=last.value;inp.dispatchEvent(new Event('input',{bubbles:true}));inp.focus();}
+      $('#undoGrade').disabled=!undoStack.length;
+    };
     document.querySelectorAll('.max-inp').forEach(inp=>inp.oninput=()=>{
+      saveDraft();
       outOfMap=currentOutOfMap();
       saveGradingOutOf(grade,testNum,outOfMap);
       renderVisibleGradeRows();
+      restoreDraft(); wireGradeEntry();
     });
 
     $('#downloadGrades').onclick=()=>downloadGradedExamExcel(students, displayAreas, amap, testCol, term, year, testLabel);
@@ -3347,6 +3582,13 @@ modules.grading = async (m)=>{
       const btn=$('#saveGrades');
       btn.disabled=true; btn.textContent='Saving...';
 
+      if(!navigator.onLine){
+        offlineEnqueue(toUpsert); btn.disabled=false; btn.innerHTML='<i class="ti ti-device-floppy"></i> Save';
+        const el=$('#gradingSaveState'); el.textContent='Queued for sync'; el.className='save-state saved';
+        trackTeacherEvent('grading_queued_offline',{grade,stream:stream||null,test:testNum,records:toUpsert.length});
+        return;
+      }
+
       let {error}=await sb.from('assessments')
         .upsert(toUpsert,{onConflict:'student_id,learning_area,term,year',ignoreDuplicates:false});
       if(error && String(error.message||'').toLowerCase().includes('grade_recorded')){
@@ -3362,10 +3604,13 @@ modules.grading = async (m)=>{
         toast('Save failed: '+error.message,true);
         return;
       }
+      localStorage.removeItem(draftKey);
+      trackTeacherEvent('grading_saved',{grade,stream:stream||null,test:testNum,term,year,records:toUpsert.length});
       toast(`Saved ${toUpsert.length} score${toUpsert.length>1?'s':''} for ${testLabel}.`);
       $('#load').click();
     };
   };
+  if(prefs.grade && GRADES.includes(prefs.grade)) setTimeout(()=>$('#load')?.click(),0);
   if($('#manageAreas')) $('#manageAreas').onclick=()=>openLearningAreaManager('grading');
 };
 
@@ -3960,7 +4205,6 @@ modules.lessons = async (m)=>{
 
   const { data:rows=[] } = await sb.from('lesson_plans')
     .select('*, cbc_strands(subject,strand,sub_strand), teachers(full_name)')
-    .eq('status',isTeacher&&teacherRecord?rows:undefined)
     .order('delivery_date',{ascending:false})
     .limit(100);
 
@@ -3988,7 +4232,7 @@ modules.lessons = async (m)=>{
           <td class="small">${esc(r.cbc_strands?.subject||'')} - ${esc(r.cbc_strands?.strand||'')}</td>
           <td>${esc(r.planned_topic||'')}</td>
           <td><span class="badge ${r.status==='skipped'?'terra':r.status==='delivered'?'':'amber'}">${esc(r.status)}</span></td>
-          <td><a href="#" class="small view-plan" data-id="${r.id}">View</a></td>
+          <td><a href="#" class="small view-plan" data-id="${r.id}">View</a>${canManage?` &middot; <a href="#" class="small duplicate-plan" data-id="${r.id}">Duplicate</a>`:''}</td>
         </tr>`).join('')}</tbody>
       </table>`
       :`<div class="empty"><i class="ti ti-book-2"></i><div>No lesson plans yet.</div></div>`}
@@ -3998,6 +4242,17 @@ modules.lessons = async (m)=>{
     e.preventDefault();
     const { data:plan } = await sb.from('lesson_plans').select('*, cbc_strands(subject,strand,sub_strand,grade), teachers(full_name)').eq('id',a.dataset.id).single();
     if(plan) viewLessonPlan(plan);
+  });
+  m.querySelectorAll('.duplicate-plan').forEach(a=>a.onclick=async(e)=>{
+    e.preventDefault();
+    const source=visible.find(r=>r.id===a.dataset.id); if(!source) return;
+    const copy={...source};
+    delete copy.id; delete copy.created_at; delete copy.cbc_strands; delete copy.teachers;
+    copy.status='planned'; copy.delivered_topic=null;
+    copy.week_number=Number(copy.week_number||0)+1;
+    if(copy.delivery_date){const d=new Date(`${copy.delivery_date}T12:00:00`);d.setDate(d.getDate()+7);copy.delivery_date=localDateISO(d);}
+    await lessonPlanForm(copy,sid,teacherRecord,m);
+    toast('Copied last plan. Review the new week and save.');
   });
 
   if($('#add')) $('#add').onclick = async ()=>lessonPlanForm(null, sid, teacherRecord, m);
@@ -4042,6 +4297,7 @@ function viewLessonPlan(plan){
       <div style="margin-top:1.5rem;border-top:1px solid var(--stone);padding-top:1rem;display:flex;gap:.75rem">
         <button class="btn primary" id="prLP"><i class="ti ti-printer"></i> Print</button>
         <button class="btn secondary" id="editLP" data-id="${plan.id}"><i class="ti ti-edit"></i> Edit</button>
+        <button class="btn secondary" id="duplicateLP"><i class="ti ti-copy"></i> Use for next week</button>
       </div>
     </div>
     </div>`;
@@ -4051,6 +4307,14 @@ function viewLessonPlan(plan){
     const sid=state.profile.school_id;
     const {data:tch}=await sb.from('teachers').select('id,full_name').eq('school_id',sid).eq('user_id',state.profile.id).maybeSingle();
     lessonPlanForm(plan,sid,tch,m);
+  };
+  $('#duplicateLP').onclick=async()=>{
+    const sid=state.profile.school_id;
+    const {data:tch}=await sb.from('teachers').select('id,full_name').eq('school_id',sid).eq('user_id',state.profile.id).maybeSingle();
+    const copy={...plan}; delete copy.id; delete copy.created_at; delete copy.cbc_strands; delete copy.teachers;
+    copy.status='planned'; copy.delivered_topic=''; copy.week_number=Number(copy.week_number||0)+1;
+    if(copy.delivery_date){const d=new Date(`${copy.delivery_date}T12:00:00`);d.setDate(d.getDate()+7);copy.delivery_date=localDateISO(d);}
+    lessonPlanForm(copy,sid,tch,$('#main'));
   };
 }
 
@@ -4206,7 +4470,7 @@ async function lessonPlanForm(existing, sid, teacherRecord, m){
   const { data:strands=[] } = await sb.from('cbc_strands').select('id,subject,strand,sub_strand,grade').eq('school_id',sid).order('subject');
   m.innerHTML = `<div class="card" style="max-width:720px">
     <a href="#" id="bk" class="small"><i class="ti ti-arrow-left"></i> Back</a>
-    <h2 style="margin-top:1rem">${existing?'Edit':'New'} lesson plan</h2>
+    <h2 style="margin-top:1rem">${existing?.id?'Edit':existing?'Copy':'New'} lesson plan</h2>
     <p class="muted small">Fill all sections as required by KICD CBC lesson plan format.</p>
     <form id="lpf" class="stack">
       <div class="row">
@@ -4254,6 +4518,20 @@ async function lessonPlanForm(existing, sid, teacherRecord, m){
     $('#lpStrandHidden').value=s?.id||'';
   });
   if(existing?.strand_id) lpPicker.setValue(existing.strand_id);
+  const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(SpeechRecognition){
+    $$('#lpf textarea').forEach(area=>{
+      const btn=document.createElement('button'); btn.type='button'; btn.className='btn secondary'; btn.style.marginTop='.35rem'; btn.style.height='34px'; btn.innerHTML='<i class="ti ti-microphone"></i> Speak';
+      area.insertAdjacentElement('afterend',btn);
+      btn.onclick=()=>{
+        const rec=new SpeechRecognition(); rec.lang='en-KE'; rec.interimResults=false;
+        btn.textContent='Listening...';
+        rec.onresult=e=>{area.value=`${area.value}${area.value?' ':''}${e.results[0][0].transcript}`;area.dispatchEvent(new Event('input',{bubbles:true}));};
+        rec.onerror=()=>toast('Voice typing could not start. Check microphone permission.',true);
+        rec.onend=()=>btn.innerHTML='<i class="ti ti-microphone"></i> Speak'; rec.start();
+      };
+    });
+  }
   $('#lpf').onsubmit=async(e)=>{
     e.preventDefault();
     const f=Object.fromEntries(new FormData(e.target));
@@ -4262,10 +4540,10 @@ async function lessonPlanForm(existing, sid, teacherRecord, m){
     if(!f.delivery_date) delete f.delivery_date;
     Object.keys(f).forEach(k=>{if(f[k]==='') delete f[k];});
     if(teacherRecord) f.teacher_id=teacherRecord.id;
-    const {error} = existing
+    const {error} = existing?.id
       ? await sb.from('lesson_plans').update(f).eq('id',existing.id)
       : await sb.from('lesson_plans').insert(f);
-    if(error) toast(error.message,true); else {toast('Lesson plan saved'); navigate('lessons');}
+    if(error) toast(error.message,true); else {trackTeacherEvent('lesson_plan_saved',{grade:f.grade||null,term:f.term||null,copied:!!existing&&!existing?.id});toast('Lesson plan saved'); navigate('lessons');}
   };
 }
 
@@ -4586,6 +4864,9 @@ modules.teachers = async (m)=>{
         return;
       }
       toast(data?.message || 'Teacher invitation sent.');
+      if(f.phone && confirm('Invitation sent. Would you also like to notify the teacher on WhatsApp?')){
+        openWhatsAppMessage(f.phone,`Hello ${f.full_name}, ${state.school?.name||'your school'} has invited you to Radari. Please check ${f.email} for the secure invitation link, create your password, and sign in.`);
+      }
       navigate('teachers');
     };
   };
@@ -6374,6 +6655,9 @@ modules.owner = async (m)=>{
 modules.settings = async (m)=>{
   const isAdmin = ['admin','headteacher'].includes(state.profile.role);
   const owner = isPlatformOwner();
+  const {data:myDevices=[]}=state.profile?.role==='teacher'
+    ? await sb.from('teacher_device_sessions').select('id,browser_id,device_label,last_seen,status').eq('user_id',state.profile.id).eq('status','active').order('last_seen',{ascending:false})
+    : {data:[]};
   if(owner){
     m.innerHTML = `<h1>Platform settings</h1>
       <div class="card" style="max-width:560px">
@@ -6412,6 +6696,15 @@ modules.settings = async (m)=>{
       <p class="small muted">${esc(state.school?.name||'No school linked.')}</p>
       ${state.school?`<p class="small">School code: <b>${esc(state.school.school_code)}</b> - share this with teachers and parents joining your school.</p>`:''}
     </div>
+    ${state.profile?.role==='teacher'?`<div class="card" style="max-width:640px">
+      <div class="section-title"><div><h3>Teacher setup and devices</h3><p class="small muted">Use up to two trusted phones or browsers.</p></div><button class="btn secondary" id="runTeacherSetup">Run setup again</button></div>
+      ${myDevices.length?myDevices.map(d=>`<div style="display:flex;justify-content:space-between;gap:.75rem;align-items:center;padding:.65rem 0;border-bottom:1px solid var(--stone)"><div><b>${esc(d.device_label||'Trusted browser')}</b><div class="small muted">Last used ${d.last_seen?new Date(d.last_seen).toLocaleString('en-GB'):'recently'}</div></div><button class="btn secondary remove-own-device" data-id="${d.id}">Remove</button></div>`).join(''):'<div class="small muted">This device will appear here after your next sign-in.</div>'}
+    </div>`:''}
+    <div class="card" style="max-width:640px"><h3>Quick help</h3><div class="onboarding-steps">
+      <div class="onboarding-step"><i class="ti ti-calendar-check"></i><div><b>Attendance</b><div class="small muted">Mark everyone present, then change only absent, late, or excused learners. Changes autosave.</div></div></div>
+      <div class="onboarding-step"><i class="ti ti-clipboard-check"></i><div><b>Marks</b><div class="small muted">Copy cells from Excel and choose Paste Excel marks. Unfinished drafts stay on this device.</div></div></div>
+      <div class="onboarding-step"><i class="ti ti-wifi-off"></i><div><b>Weak connection</b><div class="small muted">Attendance and grading changes queue and sync when the internet returns.</div></div></div>
+    </div><a class="btn secondary" href="https://wa.me/254708095461?text=Hello%20Radari%2C%20I%20need%20teacher%20support" target="_blank" rel="noopener"><i class="ti ti-brand-whatsapp"></i> Contact support</a></div>
     ${isAdmin&&state.school?`<div class="card" style="max-width:560px">
       <h3>Report card appearance</h3>
       <p class="small muted">Set the colours used on printed report cards.</p>
@@ -6479,6 +6772,12 @@ modules.settings = async (m)=>{
     const { error } = await sb.from('users').update(f).eq('id',state.profile.id);
     if(error) toast(error.message,true); else { toast('Saved'); Object.assign(state.profile, f); }
   };
+  if($('#runTeacherSetup')) $('#runTeacherSetup').onclick=()=>{localStorage.removeItem(teacherOnboardingKey());showTeacherOnboarding();};
+  $$('.remove-own-device').forEach(btn=>btn.onclick=async()=>{
+    if(!confirm('Remove this trusted device? You may need to sign in again on it.')) return;
+    const {error}=await sb.from('teacher_device_sessions').update({status:'reset'}).eq('id',btn.dataset.id).eq('user_id',state.profile.id);
+    if(error){toast(error.message,true);return;} toast('Trusted device removed.'); navigate('settings');
+  });
   if($('#openOwnerPage')) $('#openOwnerPage').onclick=()=>navigate('owner');
   if($('#secretGuide')) $('#secretGuide').onclick=()=>{ const mask=v=>v?String(v).slice(0,4)+'...'+String(v).slice(-4)+' ('+String(v).length+' chars)':'not pasted'; $('#secretOut').style.display='block'; $('#secretOut').textContent='School fee payment secrets:\n\nDARAJA_CONSUMER_KEY = '+mask($('#secretConsumerKey').value)+'\nDARAJA_CONSUMER_SECRET = '+mask($('#secretConsumerSecret').value)+'\nDARAJA_PASSKEY = '+mask($('#secretPasskey').value)+'\nDARAJA_SHORTCODE = '+mask($('#secretShortcode').value)+'\n\nYour Radari subscription payment secrets:\n\nSERVICE_CONSUMER_KEY = '+mask($('#secretConsumerKey').value)+'\nSERVICE_CONSUMER_SECRET = '+mask($('#secretConsumerSecret').value)+'\nSERVICE_PASSKEY = '+mask($('#secretPasskey').value)+'\nSERVICE_SHORTCODE = '+mask($('#secretShortcode').value)+'\n\nUse SERVICE_* for the system subscription lock so it stays separate from school fee payments.'; };
   if($('#businessSettings')) $('#businessSettings').onsubmit=async(e)=>{ e.preventDefault(); const f=Object.fromEntries(new FormData(e.target)); f.teacher_subscription_amount=+f.teacher_subscription_amount||450; f.school_monthly_price=+f.school_monthly_price||5500; const {data,error}=await sb.from('schools').update(f).eq('id',state.school.id).select('*').single(); if(error){ toast('Save failed. Run the business SQL upgrade first: '+error.message,true); return; } state.school=data; toast('Business settings saved'); navigate('settings'); };
@@ -6532,7 +6831,8 @@ async function ensureTeacherDevicePolicy(){
     const label=[navigator.platform,navigator.userAgent.split(')')[0].replace('(','')].filter(Boolean).join(' - ').slice(0,120);
     const {data:existing=[]}=await sb.from('teacher_device_sessions').select('*').eq('user_id',state.profile.id).eq('status','active');
     const mine=existing.find(x=>x.browser_id===browserId);
-    if(existing.length && !mine){ toast('This teacher account is already active on another browser. Ask the admin to reset device access.', true); await sb.auth.signOut(); return false; }
+    const maxDevices=2;
+    if(existing.length>=maxDevices && !mine){ toast('This teacher account already has two trusted devices. Remove one under Settings or ask the school admin for help.', true); await sb.auth.signOut(); return false; }
     if(mine){ await sb.from('teacher_device_sessions').update({last_seen:new Date().toISOString(),device_label:label}).eq('id',mine.id); }
     else {
       const {error}=await sb.from('teacher_device_sessions').upsert({
@@ -6851,6 +7151,9 @@ async function boot(){
   if(h && findNavItem(h)) state.route = h;
   viewShell();
   showServiceNotice(state.serviceAccess);
+  trackTeacherEvent('app_opened',{installed:isInstalledApp(),route:state.route});
+  if(navigator.onLine){ syncOfflineQueue(); syncAttendanceQueue(); }
+  if(teacherNeedsOnboarding()) setTimeout(showTeacherOnboarding,250);
 }
 
 window.addEventListener('hashchange', ()=>{
@@ -6867,11 +7170,13 @@ sb.auth.onAuthStateChange((event)=>{
  * OFFLINE QUEUE - save grading scores locally when offline, sync when back
  * ==========================================================================*/
 const OFFLINE_KEY = 'radari_offline_queue';
+const ATTENDANCE_OFFLINE_KEY = 'radari_attendance_offline_queue';
 
 function offlineEnqueue(rows){
-  const q = JSON.parse(localStorage.getItem(OFFLINE_KEY)||'[]');
-  q.push(...rows);
-  localStorage.setItem(OFFLINE_KEY, JSON.stringify(q));
+  let q=[]; try{q=JSON.parse(localStorage.getItem(OFFLINE_KEY)||'[]');}catch(_){q=[];}
+  const byKey=new Map(q.map(r=>[`${r.student_id}_${r.learning_area}_${r.term}_${r.year}`,r]));
+  rows.forEach(r=>byKey.set(`${r.student_id}_${r.learning_area}_${r.term}_${r.year}`,r));
+  localStorage.setItem(OFFLINE_KEY, JSON.stringify([...byKey.values()]));
   toast('No connection. Scores saved locally and will sync when online.');
 }
 
@@ -6879,13 +7184,30 @@ async function syncOfflineQueue(){
   const q = JSON.parse(localStorage.getItem(OFFLINE_KEY)||'[]');
   if(!q.length) return;
   if(!navigator.onLine) return;
-  const { error } = await sb.from('assessments').upsert(q, { onConflict:'student_id,learning_area,term,year' });
+  let { error } = await sb.from('assessments').upsert(q, { onConflict:'student_id,learning_area,term,year' });
+  if(error && String(error.message||'').toLowerCase().includes('grade_recorded')){
+    ({error}=await sb.from('assessments').upsert(q.map(({grade_recorded,...row})=>row),{onConflict:'student_id,learning_area,term,year'}));
+  }
   if(!error){
     localStorage.removeItem(OFFLINE_KEY);
     toast(`Synced ${q.length} offline score(s) to the server.`);
   }
 }
-window.addEventListener('online', syncOfflineQueue);
+function enqueueAttendance(rows=[]){
+  let queued=[];
+  try{queued=JSON.parse(localStorage.getItem(ATTENDANCE_OFFLINE_KEY)||'[]');}catch(_){queued=[];}
+  const byKey=new Map(queued.map(r=>[`${r.student_id}_${r.date}`,r]));
+  rows.forEach(r=>byKey.set(`${r.student_id}_${r.date}`,r));
+  localStorage.setItem(ATTENDANCE_OFFLINE_KEY,JSON.stringify([...byKey.values()]));
+}
+async function syncAttendanceQueue(){
+  if(!navigator.onLine) return;
+  let rows=[]; try{rows=JSON.parse(localStorage.getItem(ATTENDANCE_OFFLINE_KEY)||'[]');}catch(_){rows=[];}
+  if(!rows.length) return;
+  const {error}=await sb.from('student_attendance').upsert(rows,{onConflict:'student_id,date'});
+  if(!error){localStorage.removeItem(ATTENDANCE_OFFLINE_KEY);toast(`Synced ${rows.length} offline attendance change${rows.length===1?'':'s'}.`);}
+}
+window.addEventListener('online',()=>{syncOfflineQueue();syncAttendanceQueue();});
 
 /* ============================================================================
  * DEMO DATA SEEDER
