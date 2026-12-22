@@ -357,7 +357,7 @@ on conflict (school_code) do nothing;
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Radari - CBC School Management</title>
   <meta name="application-name" content="Radari" />
   <meta name="title" content="Radari - CBC School Management System for Kenyan Schools" />
@@ -708,6 +708,7 @@ on conflict (school_code) do nothing;
     .grading-download-select{height:38px;min-width:190px;max-width:100%;padding:0 .75rem;border:1px solid var(--stone-2);border-radius:var(--radius);background:#fff;color:var(--ink);font-size:.86rem}
     .grading-subject-head{display:block;white-space:normal;overflow-wrap:anywhere;word-break:normal;line-height:1.18}
     .rc-badge{margin-top:.15rem;font-size:.7rem;font-weight:700;min-height:13px;line-height:1;text-align:center}
+    .remark-inp{width:100%;min-width:100px;margin-top:.35rem;padding:.35rem;border:1px solid var(--stone);border-radius:5px;resize:vertical;font-size:.75rem;line-height:1.25;background:#fff}
     .row-actions{position:relative;display:inline-flex;justify-content:flex-end}
     .dot-btn{width:32px;height:32px;border:1px solid var(--stone);border-radius:8px;background:#fff;color:var(--ink);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
     .row-menu{position:absolute;right:0;top:36px;min-width:140px;background:#fff;border:1px solid var(--stone);border-radius:10px;box-shadow:var(--shadow);padding:.35rem;z-index:20;display:none}
@@ -716,13 +717,19 @@ on conflict (school_code) do nothing;
     .row-menu button:hover,.row-menu a:hover{background:var(--green-50)}
     .row-menu .danger{color:var(--terracotta);font-weight:700}
     @media(max-width:600px){
-      .pct-inp{width:48px;font-size:.82rem}
+      .pct-inp{width:54px;font-size:16px}
       .grading-wrap table{min-width:680px}
       .grading-wrap th:first-child,.grading-wrap td:first-child{width:150px;min-width:150px;max-width:150px}
       .grading-wrap th:not(:first-child){width:74px;font-size:.66rem}
       .grading-learner-name{font-size:.8rem}
       .grading-learner-meta{font-size:.68rem}
       .grading-mark-cell{width:74px;min-width:74px}
+      .remark-inp{font-size:16px;min-width:110px}
+    }
+
+    @media(pointer:coarse){
+      input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]),textarea,select{font-size:max(16px,1em)}
+      a,button,[role="button"],input,select,textarea,summary,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
     }
 
     /* SCORE BUTTONS (old primary grading style kept for PP/Grade 1-3 if needed) */
@@ -2320,7 +2327,7 @@ function renderStudentTable(students, grade, stream, query, canManage=false){
     </div>
   </div>`;
   if(isIndividualTeacher()){
-    return `<table><thead><tr><th>Name</th><th>Adm/NEMIS</th><th>Class</th><th>Gender</th><th></th></tr></thead>
+    return `<table><thead><tr><th>Name</th><th>Assessment No.</th><th>Class</th><th>Gender</th><th></th></tr></thead>
     <tbody>${filtered.map(s=>`<tr>
       <td><a href="#" data-id="${s.id}" class="open">${esc(s.full_name)}</a></td>
       <td class="small muted">${esc(s.nemis_number||s.admission_number||'')}</td>
@@ -2491,7 +2498,7 @@ function studentForm(existing, quickClass=null){
         <input type="hidden" name="grade" value="${esc(quick.grade||'')}">
         <input type="hidden" name="stream" value="${esc(quick.stream||'')}">
         <div class="field"><label>Learner name *</label><input name="full_name" required></div>
-        <div class="field"><label>NEMIS / Admission number</label><input name="admission_number"></div>
+        <div class="field"><label>Assessment number</label><input name="admission_number"></div>
         <div class="field"><label>Gender</label><select name="gender"><option value="">Select</option><option value="Male">Male</option><option value="Female">Female</option></select></div>
         <button class="btn primary block">Save learner</button>
       </form>
@@ -2543,7 +2550,7 @@ function studentForm(existing, quickClass=null){
       </div>
       <div class="row">
         <div class="col field"><label>Previous school</label><input name="previous_school" value="${esc(existing?.previous_school||'')}"></div>
-        <div class="col field"><label>NEMIS number</label><input name="nemis_number" value="${esc(existing?.nemis_number||'')}"></div>
+        <div class="col field"><label>Assessment number</label><input name="nemis_number" value="${esc(existing?.nemis_number||'')}"></div>
       </div>
 
       <h3 style="border-bottom:1px solid var(--stone);padding-bottom:.5rem;margin-top:.5rem">Parent / Guardian</h3>
@@ -3117,6 +3124,7 @@ function gradeSubjectRows(grade, strands=[]){
       subject:s.subject,
       strand:s.strand||'General',
       sub_strand:s.sub_strand||'School configured',
+      stream:s.stream||'',
       teacher_id:s.teacher_id||'',
       instructor_name:s.instructor_name||'',
       custom:true,
@@ -3127,6 +3135,7 @@ function gradeSubjectRows(grade, strands=[]){
     subject,
     strand:'General',
     sub_strand:'CBC default',
+    stream:'',
     teacher_id:'',
     instructor_name:'',
     custom:false,
@@ -3261,6 +3270,7 @@ function renderGradeRows(students, displayAreas, amap, testCol, testNum, outOfMa
           <div class="rc-badge" style="color:${rc?levelColor(rc):'var(--muted)'};font-size:.7rem">
             ${rc?`${rc}<span style="color:var(--muted);font-weight:400"> (${pts})</span><br><span style="color:var(--muted);font-weight:400">${Number(val).toFixed(1).replace('.0','')}%</span>`:''}
           </div>
+          <textarea class="remark-inp" data-la="${esc(la)}" rows="2" placeholder="Subject comment">${esc(ex?.remarks||'')}</textarea>
         </td>`;
       }).join('')}
     </tr>`).join('');
@@ -3494,7 +3504,7 @@ modules.grading = async (m)=>{
             </tbody>
           </table>
         </div>
-        <div class="small muted" style="margin-top:.5rem">Enter learner marks using the subject totals above. Rubric and percentage update live. Blank cells are skipped on save.</div>
+        <div class="small muted" style="margin-top:.5rem">Enter learner marks and an optional subject comment. Rubric and percentage update live. Blank mark cells are skipped on save.</div>
         <div class="kbd-hint">Tip: paste rows copied from Excel, or use Enter and arrow keys to move between mark cells. Drafts are kept on this device until saved.</div>
       </div>`;
 
@@ -3613,6 +3623,7 @@ modules.grading = async (m)=>{
             return;
           }
           const existingRow=amap[studentId]?.[la];
+          const remarkInput=tableRow.querySelector(`.remark-inp[data-la="${CSS.escape(la)}"]`);
 
           const t1=testNum===1?pct:(existingRow?.cat1??null);
           const t2=testNum===2?pct:(existingRow?.cat2??null);
@@ -3631,7 +3642,7 @@ modules.grading = async (m)=>{
             cat1:t1,
             cat2:t2,
             endterm_score:t3,
-            remarks:existingRow?.remarks||null,
+            remarks:(remarkInput?.value||'').trim()||existingRow?.remarks||null,
           });
         });
       });
@@ -4044,9 +4055,16 @@ async function openLearningAreaManager(backRoute='grading'){
               <div style="font-weight:700">${esc(a.subject)}</div>
               <div class="small muted">${a.custom?'School subject':'CBC default subject'}</div>
               <div class="small muted" style="margin-top:.45rem"><b>Instructor:</b> ${esc(a.instructor_name||teacherName||'Not set')}</div>
+              <div class="small muted"><b>Class:</b> ${esc(selected)}${a.stream?' &middot; Stream '+esc(a.stream):' &middot; All streams'}</div>
               <div class="small muted"><b>Topic:</b> ${esc(a.strand||'General')}</div>
+              <details class="small" style="margin-top:.45rem"><summary>Suggested report comments</summary>
+                <div class="muted" style="margin-top:.35rem"><b>Excellent:</b> ${esc(autoLearningAreaRemark(a.subject,90))}</div>
+                <div class="muted"><b>Meeting:</b> ${esc(autoLearningAreaRemark(a.subject,65))}</div>
+                <div class="muted"><b>Developing:</b> ${esc(autoLearningAreaRemark(a.subject,45))}</div>
+                <div class="muted"><b>Needs support:</b> ${esc(autoLearningAreaRemark(a.subject,25))}</div>
+              </details>
               <div class="actions">
-                <button class="btn secondary edit-area" data-id="${a.custom?esc(a.id):''}" data-subject="${esc(a.subject)}" data-strand="${esc(a.strand)}" data-sub="${esc(a.sub_strand)}" data-teacher="${esc(a.teacher_id||'')}" data-instructor="${esc(a.instructor_name||'')}"><i class="ti ti-pencil"></i> Edit</button>
+                <button class="btn secondary edit-area" data-id="${a.custom?esc(a.id):''}" data-subject="${esc(a.subject)}" data-strand="${esc(a.strand)}" data-sub="${esc(a.sub_strand)}" data-stream="${esc(a.stream||'')}" data-teacher="${esc(a.teacher_id||'')}" data-instructor="${esc(a.instructor_name||'')}"><i class="ti ti-pencil"></i> Edit</button>
                 <button class="btn secondary del-area" data-id="${a.custom?esc(a.id):''}" data-subject="${esc(a.subject)}" data-custom="${a.custom?'1':'0'}" style="color:var(--terracotta)"><i class="ti ti-trash"></i> Remove</button>
               </div>
             </div>`;
@@ -4058,6 +4076,7 @@ async function openLearningAreaManager(backRoute='grading'){
         <form id="areaForm" class="stack">
           <div class="field"><label>Learning area / Subject</label><input name="subject" required placeholder="e.g. English Paper 1 or Computer Studies"></div>
           <div class="field"><label>Instructor from teacher list</label><select name="teacher_id" id="subjectTeacher"><option value="">Not linked</option>${teachers.map(t=>`<option value="${esc(t.id)}">${esc(t.full_name)}</option>`).join('')}</select></div>
+          <div class="field"><label>Stream</label><input name="stream" placeholder="e.g. A, North or leave blank for all streams"></div>
           <div class="field"><label>Instructor name on report card</label><input name="instructor_name" id="subjectInstructor" placeholder="e.g. Madam Akinyi"></div>
           <div class="field"><label>Strand / Topic</label><input name="strand" placeholder="General"></div>
           <div class="field"><label>Sub-strand</label><input name="sub_strand" placeholder="School configured"></div>
@@ -4098,6 +4117,7 @@ async function openLearningAreaManager(backRoute='grading'){
     $('#areaOriginalSubject').value=a.dataset.subject||'';
     $('#areaForm').subject.value=a.dataset.subject||'';
     $('#areaForm').teacher_id.value=a.dataset.teacher||'';
+    $('#areaForm').stream.value=a.dataset.stream||'';
     $('#areaForm').instructor_name.value=a.dataset.instructor||'';
     $('#areaForm').strand.value=a.dataset.strand||'General';
     $('#areaForm').sub_strand.value=a.dataset.sub||'School configured';
@@ -4126,6 +4146,7 @@ async function openLearningAreaManager(backRoute='grading'){
       subject:f.subject.trim(),
       strand:(f.strand||'General').trim(),
       sub_strand:(f.sub_strand||'School configured').trim(),
+      stream:(f.stream||'').trim()||null,
       teacher_id:f.teacher_id||null,
       instructor_name:(f.instructor_name||'').trim()||null,
     };
@@ -4175,8 +4196,8 @@ modules.assignments = async (m)=>{
         <td>${esc(r.grade||'')}</td>
         <td class="small">${esc(r.cbc_strands?.subject||'')}</td>
         <td class="small">${esc(r.due_date||'')}</td>
-        <td>${r.attachment_url?`<button class="btn secondary dl-asgn" data-url="${esc(r.attachment_url)}" style="height:28px;font-size:.8rem;padding:0 .6rem"><i class="ti ti-file-type-pdf"></i> Download PDF</button>`:'<span class="muted small">None</span>'}</td>
-        <td>${canPost?`<a href="#" class="small del-assign" data-id="${r.id}" style="color:var(--terracotta)">Delete</a>`:''}</td>
+        <td>${r.attachment_url?`<button class="btn secondary dl-asgn" data-url="${esc(r.attachment_url)}" style="height:32px;font-size:.8rem;padding:0 .6rem"><i class="ti ti-download"></i> Download</button>`:'<span class="muted small">None</span>'}</td>
+        <td><button class="btn secondary print-asgn" data-id="${r.id}" style="height:32px;font-size:.8rem;padding:0 .6rem"><i class="ti ti-printer"></i> Print</button>${canPost?` &middot; <a href="#" class="small del-assign" data-id="${r.id}" style="color:var(--terracotta)">Delete</a>`:''}</td>
       </tr>`).join('')}</tbody></table>`
     :`<div class="empty"><i class="ti ti-notebook"></i><div>No assignments posted yet.</div></div>`}</div>`;
 
@@ -4185,6 +4206,10 @@ modules.assignments = async (m)=>{
     const signed=await getSignedUrl(b.dataset.url);
     b.disabled=false; b.innerHTML='<i class="ti ti-file-type-pdf"></i> Download PDF';
     window.open(signed,'_blank');
+  });
+  m.querySelectorAll('.print-asgn').forEach(b=>b.onclick=()=>{
+    const assignment=rows.find(r=>r.id===b.dataset.id);
+    if(assignment) printAssignment(assignment);
   });
   m.querySelectorAll('.del-assign').forEach(a=>a.onclick=async(e)=>{
     e.preventDefault();
@@ -4249,6 +4274,15 @@ modules.assignments = async (m)=>{
     };
   };
 };
+
+function printAssignment(assignment){
+  const school=state.school||{};
+  const html=`<!doctype html><html><head><meta charset="utf-8"><title>${esc(assignment.title||'Assignment')}</title><style>
+    @page{size:A4;margin:1.5cm}body{font-family:Arial,sans-serif;color:#17211d;line-height:1.55}h1{margin-bottom:.2rem}.school{font-weight:800;color:#174c38}.meta{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;border:1px solid #bbb;padding:12px;margin:18px 0}.instructions{white-space:pre-wrap;border:1px solid #bbb;min-height:260px;padding:16px}.footer{margin-top:28px;border-top:1px solid #bbb;padding-top:8px;font-size:12px;color:#666}
+  </style></head><body><div class="school">${esc(school.name||'School')}</div><h1>${esc(assignment.title||'Assignment')}</h1><div class="meta"><div><b>Grade:</b> ${esc(assignment.grade||'-')}</div><div><b>Stream:</b> ${esc(assignment.stream||'All')}</div><div><b>Due:</b> ${esc(assignment.due_date||'-')}</div><div><b>Subject:</b> ${esc(assignment.cbc_strands?.subject||'-')}</div><div><b>Teacher:</b> ${esc(assignment.teachers?.full_name||'-')}</div></div><h3>Instructions</h3><div class="instructions">${esc(assignment.description||'')}</div><div class="footer">Learner name: ______________________________ &nbsp;&nbsp; Assessment No.: __________________</div></body></html>`;
+  const w=window.open('','_blank');
+  w.document.write(html);w.document.close();setTimeout(()=>w.print(),400);
+}
 
 /* --- LESSON PLANS --- */
 // Full CBC lesson plan structure per KICD requirements
@@ -4356,7 +4390,8 @@ function viewLessonPlan(plan){
         ${lpSection('Reflection / Remarks',plan.delivered_topic||'')}
       </div>
       <div style="margin-top:1.5rem;border-top:1px solid var(--stone);padding-top:1rem;display:flex;gap:.75rem">
-        <button class="btn primary" id="prLP"><i class="ti ti-printer"></i> Print</button>
+        <button class="btn primary" id="prLP"><i class="ti ti-printer"></i> Print / Save PDF</button>
+        <button class="btn secondary" id="dlLP"><i class="ti ti-download"></i> Download lesson plan</button>
         <button class="btn secondary" id="editLP" data-id="${plan.id}"><i class="ti ti-edit"></i> Edit</button>
         <button class="btn secondary" id="duplicateLP"><i class="ti ti-copy"></i> Use for next week</button>
       </div>
@@ -4364,6 +4399,7 @@ function viewLessonPlan(plan){
     </div>`;
   $('#back').onclick=(e)=>{e.preventDefault();navigate('lessons');};
   $('#prLP').onclick=()=>printLessonPlan(plan);
+  $('#dlLP').onclick=()=>printLessonPlan(plan,true);
   $('#editLP').onclick=async()=>{
     const sid=state.profile.school_id;
     const {data:tch}=await sb.from('teachers').select('id,full_name').eq('school_id',sid).eq('user_id',state.profile.id).maybeSingle();
@@ -4386,7 +4422,7 @@ function lpSection(title, content){
   </div>`;
 }
 
-function printLessonPlan(plan){
+function printLessonPlan(plan, download=false){
   const school=state.school||{};
   // Split free-text fields into up to 4 lettered lines (A-D) to mirror the template's
   // lettered outcome/inquiry rows. If the teacher wrote one paragraph, it goes in row A
@@ -4522,9 +4558,17 @@ function printLessonPlan(plan){
 
   <div style="text-align:center;font-size:8px;color:#888;margin-top:16px">${esc(school.name||'')} &bull; Generated via Radari on ${new Date().toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'})}</div>
 
-  <script>window.onload=()=>{window.print();}<\/script>
   </body></html>`;
-  const w=window.open('','_blank'); w.document.write(html); w.document.close();
+  if(download){
+    const blob=new Blob([html],{type:'text/html;charset=utf-8'});
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);
+    a.download=`lesson-plan-${String(plan.grade||'class').replace(/[^a-z0-9]+/gi,'-')}-${plan.delivery_date||localDateISO()}.html`;
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+    return;
+  }
+  const w=window.open('','_blank'); w.document.write(html); w.document.close(); setTimeout(()=>w.print(),400);
 }
 
 async function lessonPlanForm(existing, sid, teacherRecord, m){
@@ -4849,11 +4893,17 @@ function roleLabel(role){
 /* --- TEACHERS --- */
 modules.teachers = async (m)=>{
   const sid = state.profile.school_id;
-  let { data:rows=[] } = await sb.from('teachers').select('*').eq('school_id',sid).order('full_name');
+  const [{data:teacherRows=[]},{data:linkedSubjectAssignments=[]}]=await Promise.all([
+    sb.from('teachers').select('*').eq('school_id',sid).order('full_name'),
+    sb.from('cbc_strands').select('teacher_id,grade,stream,subject').eq('school_id',sid).not('teacher_id','is',null).order('grade').order('subject'),
+  ]);
+  let rows=teacherRows;
   rows = rows.filter(r => (r.employment_status || 'active') !== 'terminated');
   const canManageStaff = ['admin','headteacher'].includes(state.profile.role);
   const subjectOptions=allSchoolSubjects();
   const gradeOptions=DEFAULT_GRADES;
+  const linkedAssignments=teacherId=>linkedSubjectAssignments.filter(a=>a.teacher_id===teacherId);
+  const assignmentSummary=teacherId=>linkedAssignments(teacherId).map(a=>[a.grade,a.stream,a.subject].filter(Boolean).join(' / ')).join(', ');
   m.innerHTML = `<div class="section-title"><div><h1 style="margin:0">Teachers</h1><p class="muted small">Create staff logins, reset device access, and keep teacher records linked to the school.</p></div>
     ${canManageStaff?`<button class="btn primary" id="add"><i class="ti ti-mail-plus"></i> Invite staff login</button>`:''}</div>
     <div class="card">${rows.length?`
@@ -4861,7 +4911,7 @@ modules.teachers = async (m)=>{
       <tbody>${rows.map(r=>`<tr>
         <td><b>${esc(r.full_name)}</b><div class="small muted">${esc(roleLabel(r.system_role||'teacher'))} &middot; TSC: ${esc(r.tsc_number||'Not added')}</div></td>
         <td>${esc(r.email||'No email')}<div class="small muted">${esc(r.phone||'No phone')}</div></td>
-        <td><b>${esc(r.subjects_taught||r.specialisation||'Subjects not assigned')}</b><div class="small muted">Classes: ${esc(r.classes_taught||'Not assigned')} ${r.streams_taught?'&middot; Streams: '+esc(r.streams_taught):''}</div>${r.is_class_teacher?`<div class="small"><span class="badge">Class teacher</span> ${esc([r.class_teacher_grade,r.class_teacher_stream].filter(Boolean).join(' '))}</div>`:''}</td>
+        <td><b>${esc(r.subjects_taught||r.specialisation||'Subjects not assigned')}</b><div class="small muted">Classes: ${esc(r.classes_taught||'Not assigned')} ${r.streams_taught?'&middot; Streams: '+esc(r.streams_taught):''}</div>${assignmentSummary(r.id)?`<div class="small" style="margin-top:.35rem"><b>Grade / Stream / Subject:</b> ${esc(assignmentSummary(r.id))}</div>`:''}${r.is_class_teacher?`<div class="small"><span class="badge">Class teacher</span> ${esc([r.class_teacher_grade,r.class_teacher_stream].filter(Boolean).join(' '))}</div>`:''}</td>
         <td><span class="badge ${r.employment_status==='terminated'?'terra':r.employment_status==='on_leave'?'amber':''}">${esc(r.employment_status||'active')}</span></td>
         <td>${r.user_id?`<span class="badge">Login linked</span>`:`<span class="badge amber">No login</span>`}
           ${canManageStaff?`<div class="owner-actions" style="margin-top:.45rem">
@@ -4872,14 +4922,14 @@ modules.teachers = async (m)=>{
       </tr>`).join('')}</tbody></table></div>
       <div class="owner-mobile-list">${rows.map(r=>`<div class="owner-mobile-card">
         <div class="top"><div><b>${esc(r.full_name)}</b><div class="small muted">${esc(roleLabel(r.system_role||'teacher'))} &middot; ${esc(r.email||'No email')}</div><div class="small muted">${esc(r.phone||'No phone')}</div></div><span class="badge ${r.employment_status==='terminated'?'terra':r.employment_status==='on_leave'?'amber':''}">${esc(r.employment_status||'active')}</span></div>
-        <div class="small muted" style="margin-top:.5rem"><b>${esc(r.subjects_taught||'Subjects not assigned')}</b><br>Classes: ${esc(r.classes_taught||'Not assigned')} ${r.streams_taught?'&middot; Streams: '+esc(r.streams_taught):''}</div>
+        <div class="small muted" style="margin-top:.5rem"><b>${esc(r.subjects_taught||'Subjects not assigned')}</b><br>Classes: ${esc(r.classes_taught||'Not assigned')} ${r.streams_taught?'&middot; Streams: '+esc(r.streams_taught):''}${assignmentSummary(r.id)?`<br><b>Grade / Stream / Subject:</b> ${esc(assignmentSummary(r.id))}`:''}</div>
         ${r.is_class_teacher?`<div class="small" style="margin-top:.45rem"><span class="badge">Class teacher</span> ${esc([r.class_teacher_grade,r.class_teacher_stream].filter(Boolean).join(' '))}</div>`:''}
         ${canManageStaff?`<div class="actions"><button class="btn secondary edit-teaching" data-id="${esc(r.id)}">Edit assignment</button>${r.user_id?`<button class="btn secondary reset-staff-device" data-user="${esc(r.user_id)}">Reset device</button>`:''}${r.employment_status!=='terminated'?`<button class="btn secondary deactivate-teacher" data-id="${esc(r.id)}">Remove</button>`:''}</div>`:''}
       </div>`).join('')}</div>
       `:`<div class="empty"><i class="ti ti-school"></i><div>No teachers yet.</div></div>`}</div>`;
   if(canManageStaff) $('#add').onclick = ()=>{
     m.innerHTML = `<div class="card" style="max-width:720px"><h2>Invite staff login</h2>
-      <p class="muted small">The staff member will receive a TalkSasa SMS with a setup code and link, then create their own password.</p>
+      <p class="muted small">The staff member will receive an SMS with a setup code and link, then create their own password.</p>
       <form id="f" class="stack">
         <div class="row"><div class="col field"><label>Full name</label><input name="full_name" required></div>
           <div class="col field"><label>TSC number</label><input name="tsc_number"></div></div>
@@ -5185,18 +5235,21 @@ modules.fees = async (m)=>{
     return;
   }
 
-  const [{data:structs=[]},{data:allBals=[]},{data:payments=[]},{data:credits=[]}] = await Promise.all([
+  const [{data:structs=[]},{data:allBals=[]},{data:payments=[]},{data:credits=[]},{data:financeStudents=[]}] = await Promise.all([
     sb.from('fee_structures').select('*').eq('school_id',sid).order('grade'),
     sb.from('fee_balances').select('*, students(full_name,grade,admission_number)').eq('school_id',sid),
     sb.from('mpesa_payments').select('*, students(full_name,admission_number,grade)').eq('school_id',sid).order('created_at',{ascending:false}).limit(20),
     sb.from('fee_credits').select('*, students(full_name,admission_number,grade)').eq('school_id',sid).gt('remaining_amount',0).order('created_at',{ascending:false}).limit(20),
+    sb.from('students').select('id,full_name,grade,stream,admission_number,nemis_number').eq('school_id',sid).order('full_name'),
   ]);
 
   const due = allBals.reduce((a,b)=>a+(+b.amount_due||0),0);
   const paid = allBals.reduce((a,b)=>a+(+b.amount_paid||0),0);
   const recentPayments=payments||[];
   const openCredits=credits||[];
-  const grades = ['All',...new Set(allBals.map(b=>b.students?.grade).filter(Boolean).sort())];
+  const learnersWithBalances=new Set(allBals.map(b=>b.student_id));
+  const awaitingFeeSetup=financeStudents.filter(s=>!learnersWithBalances.has(s.id));
+  const grades = ['All',...new Set(financeStudents.map(s=>s.grade).filter(Boolean).sort())];
   const years = ['All',...new Set(allBals.map(b=>String(b.year)).filter(Boolean).sort().reverse())];
   const terms = ['All','1','2','3'];
 
@@ -5232,6 +5285,10 @@ modules.fees = async (m)=>{
         <div class="field"><label>Search</label><input id="qf" placeholder="Name or adm. no."></div>
       </div>
       <div id="feeTable">${renderFeeTable(allBals,'All','All','All','All','')}</div>
+    </div>
+    <div class="card">
+      <div class="section-title"><div><h3>Learners awaiting fee setup</h3><p class="small muted">New learners appear here automatically until their first term balance is created.</p></div><span class="badge ${awaitingFeeSetup.length?'amber':''}">${awaitingFeeSetup.length}</span></div>
+      ${awaitingFeeSetup.length?`<div class="owner-table-wrap"><table><thead><tr><th>Learner</th><th>Assessment No.</th><th>Class</th></tr></thead><tbody>${awaitingFeeSetup.map(s=>`<tr><td>${esc(s.full_name)}</td><td>${esc(s.nemis_number||s.admission_number||'-')}</td><td>${esc([s.grade,s.stream].filter(Boolean).join(' ')||'-')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="muted small">Every learner has a fee balance.</div>'}
     </div>
     <div class="card"><div class="section-title"><h3>Recent M-Pesa / fee payments</h3></div>
       ${recentPayments.length?`<table><thead><tr><th>Date</th><th>Learner</th><th>Reference</th><th>Amount</th><th>Status</th><th>Allocation</th></tr></thead><tbody>${recentPayments.map(p=>`<tr>
@@ -6012,6 +6069,8 @@ function buildReportCardHtml(s,laRows,{term,year,daysPresent,daysAbsent,totalMar
     .sig-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;margin-bottom:8px}
     .sig-block .sig-lbl{font-size:9px;color:#666;margin-top:3px}
     .sig-line{border-bottom:1px solid #333;height:22px;margin-bottom:0}
+    .stamp-row{display:flex;justify-content:flex-end;margin:8px 0 10px}
+    .stamp-box{width:150px;height:62px;border:1px dashed #777;border-radius:4px;display:flex;align-items:center;justify-content:center;text-align:center;font-size:9px;color:#666;text-transform:uppercase;letter-spacing:.05em}
 
     .footer-row{display:flex;justify-content:space-between;font-size:9px;color:#666;margin-top:6px;border-top:1px solid #ddd;padding-top:5px}
     .trend-box{border:1px solid #ddd;border-radius:6px;padding:7px 9px;margin-bottom:10px;display:grid;grid-template-columns:1fr 120px;gap:10px;align-items:center}
@@ -6038,7 +6097,7 @@ function buildReportCardHtml(s,laRows,{term,year,daysPresent,daysAbsent,totalMar
     <div class="info-cell"><span class="lbl">NAME:</span><span class="val">${esc(s.full_name)}</span></div>
     <div class="info-cell"><span class="lbl">CLASS:</span><span class="val">${esc(s.grade||'')} ${esc(s.stream||'')}</span></div>
     <div class="info-cell"><span class="lbl">ADM No:</span><span class="val">${esc(s.admission_number||'-')}</span></div>
-    <div class="info-cell"><span class="lbl">UPI / NEMIS:</span><span class="val">${esc(s.nemis_number||'-')}</span></div>
+    <div class="info-cell"><span class="lbl">ASSESSMENT NO.:</span><span class="val">${esc(s.nemis_number||s.admission_number||'-')}</span></div>
     <div class="info-cell"><span class="lbl">Days Present:</span><span class="val">${daysPresent}</span></div>
     <div class="info-cell"><span class="lbl">Days Absent:</span><span class="val" style="color:${daysAbsent>0?'#b71c1c':'inherit'}">${daysAbsent}</span></div>
   </div>
@@ -6157,6 +6216,7 @@ function buildReportCardHtml(s,laRows,{term,year,daysPresent,daysAbsent,totalMar
     <div class="sig-block"><div class="sig-line"></div><div class="sig-lbl">Parent's Signature</div></div>
     <div class="sig-block"><div class="sig-line"></div><div class="sig-lbl">Class Teacher's Signature</div></div>
   </div>
+  <div class="stamp-row"><div class="stamp-box">Official school stamp</div></div>
 
   <div class="footer-row">
     <span>Generated on: ${new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</span>
@@ -6258,8 +6318,8 @@ modules.sms = async (m)=>{
       ? [['class','Class-specific message'],['attendance','Attendance notification'],['results','Examination results'],['individual','Individual learner'],['announcement','Parent announcement']]
       : [['announcement','School announcement'],['class','Class-specific message'],['staff_announcement','All staff'],['fee_reminder','Outstanding fee reminder'],['attendance','Attendance notification'],['results','Examination results'],['individual','Individual learner']];
   const statusBadge=status=>status==='delivered'?'':status==='accepted'?'amber':'terra';
-  m.innerHTML=`<div class="section-title"><div><h1 style="margin:0">SMS Centre</h1><p class="small muted">TalkSasa &middot; Sender ID <b>RUDDER</b></p></div></div>
-    <div class="metrics"><div class="metric"><div class="num">${used||0}</div><div class="lbl">Accepted this month</div></div><div class="metric"><div class="num">${remaining}</div><div class="lbl">Remaining</div></div><div class="metric"><div class="num">${settings?.enabled?'On':'Off'}</div><div class="lbl">SMS status</div></div><div class="metric"><div class="num">${history.filter(x=>x.provider_status==='delivered').length}</div><div class="lbl">Confirmed delivered</div></div></div>
+  m.innerHTML=`<div class="section-title"><div><h1 style="margin:0">SMS Centre</h1><p class="small muted">Send school messages to parents and staff.</p></div></div>
+    <div class="metrics"><div class="metric"><div class="num">${used||0}</div><div class="lbl">Sent this month</div></div><div class="metric"><div class="num">${remaining}</div><div class="lbl">Available</div></div><div class="metric"><div class="num">${settings?.enabled?'On':'Off'}</div><div class="lbl">SMS status</div></div><div class="metric"><div class="num">${history.filter(x=>x.provider_status==='delivered').length}</div><div class="lbl">Delivery confirmed</div></div></div>
     ${!settings?.enabled?`<div class="card" style="border-color:var(--amber)"><b>SMS sending is disabled</b><p class="small muted">A school administrator must enable it below before messages or automatic notifications can be sent.</p></div>`:''}
     <div class="tabs" style="margin:1rem 0"><button class="active" id="smsComposeTab">Compose</button><button id="smsHistoryTab">History</button>${isAdmin?`<button id="smsTemplatesTab">Templates</button><button id="smsSettingsTab">Settings</button>`:''}</div>
     <div id="smsPanel"></div>`;
@@ -6268,8 +6328,20 @@ modules.sms = async (m)=>{
     if(button){button.disabled=true;button.textContent='Sending...';}
     const {data,error}=await sb.functions.invoke('send-school-sms',{body:payload});
     if(button){button.disabled=false;button.textContent='Send SMS';}
-    if(error||data?.ok===false){toast(data?.message||error?.message||'SMS sending failed.',true);return false;}
-    toast(data?.message||'SMS accepted by TalkSasa.');setTimeout(()=>modules.sms(m),500);return true;
+    if(error||data?.ok===false){
+      let message=data?.message||'';
+      if(!message && error?.context){
+        try{
+          const response=error.context.clone?error.context.clone():error.context;
+          const payload=await response.json();
+          message=payload?.message||payload?.error||'';
+        }catch(_){
+          try{message=await error.context.text();}catch(__){}
+        }
+      }
+      toast(message||error?.message||'SMS could not be sent. Check that messaging is enabled and try again.',true);return false;
+    }
+    toast(data?.message||'Message accepted for sending.');setTimeout(()=>modules.sms(m),500);return true;
   };
   const renderCompose=()=>{
     $('#smsPanel').innerHTML=`<div class="card"><h3>Send SMS</h3><form id="smsComposeForm" class="stack">
@@ -6286,11 +6358,11 @@ modules.sms = async (m)=>{
     $('#smsTemplate').onchange=()=>{const t=templates.find(x=>x.id===$('#smsTemplate').value);if(t){$('#smsCategory').value=t.category;$('#smsMessage').value=t.body;syncFields();$('#smsMessage').dispatchEvent(new Event('input'));}};
     $('#smsMessage').oninput=()=>$('#smsChars').textContent=$('#smsMessage').value.length;
     $('#smsCategory').onchange();
-    $('#smsComposeForm').onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));const c=$('#smsCategory').value;if(c==='individual'&&!$('#smsStudent').value){toast('Choose the learner to message.',true);return;}if(['announcement','staff_announcement'].includes(c)&&!f.announcement){toast('Type the announcement first.',true);return;}if(!f.message){toast('Write a message or choose a template.',true);return;}const target=c==='individual'?[$('#smsStudent').value]:[];if(!confirm('Send this SMS now? TalkSasa charges may apply.'))return;await invokeSms({...f,category:c,template_id:$('#smsTemplate').value||null,student_ids:target},$('#smsSendBtn'));};
+    $('#smsComposeForm').onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));const c=$('#smsCategory').value;if(c==='individual'&&!$('#smsStudent').value){toast('Choose the learner to message.',true);return;}if(['announcement','staff_announcement'].includes(c)&&!f.announcement){toast('Type the announcement first.',true);return;}if(!f.message){toast('Write a message or choose a template.',true);return;}const target=c==='individual'?[$('#smsStudent').value]:[];if(!confirm('Send this SMS now?'))return;await invokeSms({...f,category:c,template_id:$('#smsTemplate').value||null,student_ids:target},$('#smsSendBtn'));};
   };
-  const renderHistory=()=>{$('#smsPanel').innerHTML=`<div class="card"><div class="section-title"><div><h3>SMS history</h3><p class="small muted">Accepted means TalkSasa accepted the request. Delivered appears only after a delivery callback confirms it.</p></div></div>${history.length?`<div class="owner-table-wrap"><table><thead><tr><th>Time</th><th>Recipient</th><th>Type</th><th>Message</th><th>Status</th><th>Reference</th></tr></thead><tbody>${history.map(x=>`<tr><td class="small">${new Date(x.created_at).toLocaleString('en-GB')}</td><td>${esc(x.recipient_name||x.recipient)}<div class="small muted">${esc(x.recipient)}</div></td><td>${esc(x.category.replace(/_/g,' '))}</td><td class="small">${esc(x.message.slice(0,120))}${x.message.length>120?'...':''}</td><td><span class="badge ${statusBadge(x.provider_status)}">${esc(x.provider_status)}</span></td><td class="small muted">${esc(x.provider_reference||'--')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty"><i class="ti ti-message-2"></i><div>No SMS messages yet.</div></div>'}</div>`;};
+  const renderHistory=()=>{$('#smsPanel').innerHTML=`<div class="card"><div class="section-title"><div><h3>SMS history</h3><p class="small muted">Accepted messages are queued for delivery. The status changes to delivered after confirmation from the mobile network.</p></div></div>${history.length?`<div class="owner-table-wrap"><table><thead><tr><th>Time</th><th>Recipient</th><th>Type</th><th>Message</th><th>Status</th><th>Reference</th></tr></thead><tbody>${history.map(x=>`<tr><td class="small">${new Date(x.created_at).toLocaleString('en-GB')}</td><td>${esc(x.recipient_name||x.recipient)}<div class="small muted">${esc(x.recipient)}</div></td><td>${esc(x.category.replace(/_/g,' '))}</td><td class="small">${esc(x.message.slice(0,120))}${x.message.length>120?'...':''}</td><td><span class="badge ${statusBadge(x.provider_status)}">${esc(x.provider_status)}</span></td><td class="small muted">${esc(x.provider_reference||'--')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty"><i class="ti ti-message-2"></i><div>No SMS messages yet.</div></div>'}</div>`;};
   const renderTemplates=()=>{$('#smsPanel').innerHTML=`<div class="row" style="align-items:flex-start"><div class="col card"><h3>Message templates</h3>${templates.map(t=>`<div style="padding:.7rem 0;border-bottom:1px solid var(--stone)"><b>${esc(t.name)}</b><div class="small muted">${esc(t.category.replace(/_/g,' '))}</div><div class="small">${esc(t.body)}</div>${!t.is_system?`<button class="link-btn delete-sms-template" data-id="${t.id}" style="margin-top:.35rem">Delete</button>`:''}</div>`).join('')}</div><div class="col card"><h3>Create template</h3><form id="smsTemplateForm" class="stack"><div class="field"><label>Name</label><input name="name" required></div><div class="field"><label>Category</label><select name="category">${[['custom','Custom'],...categoryOptions].map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></div><div class="field"><label>Message</label><textarea name="body" rows="6" required></textarea></div><button class="btn primary">Save template</button></form></div></div>`;$('#smsTemplateForm').onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.school_id=sid;f.created_by=state.profile.id;const {error}=await sb.from('sms_templates').insert(f);if(error)toast(error.message,true);else{toast('Template saved.');modules.sms(m);}};$$('.delete-sms-template').forEach(btn=>btn.onclick=async()=>{if(!confirm('Delete this template?'))return;const {error}=await sb.from('sms_templates').delete().eq('id',btn.dataset.id);if(error)toast(error.message,true);else modules.sms(m);});};
-  const renderSettings=()=>{$('#smsPanel').innerHTML=`<div class="card" style="max-width:720px"><h3>SMS controls</h3><form id="smsSettingsForm" class="stack"><label style="display:flex;gap:.5rem;align-items:center"><input style="width:auto" type="checkbox" name="enabled" ${settings?.enabled?'checked':''}> Enable SMS sending for this school</label><div class="row"><div class="col field"><label>Monthly message limit</label><input type="number" name="monthly_limit" min="0" value="${limit}"></div><div class="col field"><label>Duplicate prevention window (minutes)</label><input type="number" name="duplicate_window_minutes" min="1" max="1440" value="${settings?.duplicate_window_minutes||30}"></div></div><label style="display:flex;gap:.5rem;align-items:center"><input style="width:auto" type="checkbox" name="auto_fee_confirmation" ${settings?.auto_fee_confirmation!==false?'checked':''}> Automatically confirm successful fee payments</label><label style="display:flex;gap:.5rem;align-items:center"><input style="width:auto" type="checkbox" name="auto_attendance_absence" ${settings?.auto_attendance_absence!==false?'checked':''}> Send absence SMS when a teacher saves attendance</label><button class="btn primary">Save SMS settings</button></form><hr style="border:0;border-top:1px solid var(--stone);margin:1.25rem 0"><h3>Test TalkSasa</h3><div class="row"><div class="col field"><label>Test phone</label><input id="smsTestPhone" placeholder="0712345678"></div><div class="col field"><label>Test message</label><input id="smsTestMessage" value="Radari test SMS from ${esc(state.school?.name||'your school')}. TalkSasa is connected."></div></div><button class="btn secondary" id="smsTestBtn">Send test SMS</button></div>`;$('#smsSettingsForm').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.target);const row={school_id:sid,enabled:fd.get('enabled')==='on',monthly_limit:+fd.get('monthly_limit')||0,duplicate_window_minutes:+fd.get('duplicate_window_minutes')||30,auto_fee_confirmation:fd.get('auto_fee_confirmation')==='on',auto_attendance_absence:fd.get('auto_attendance_absence')==='on',updated_by:state.profile.id,updated_at:new Date().toISOString()};const {error}=await sb.from('sms_settings').upsert(row,{onConflict:'school_id'});if(error)toast(error.message,true);else{toast('SMS settings saved.');modules.sms(m);}};$('#smsTestBtn').onclick=()=>invokeSms({category:'test',recipient:$('#smsTestPhone').value,message:$('#smsTestMessage').value},$('#smsTestBtn'));};
+  const renderSettings=()=>{$('#smsPanel').innerHTML=`<div class="card" style="max-width:720px"><h3>SMS controls</h3><form id="smsSettingsForm" class="stack"><label style="display:flex;gap:.5rem;align-items:center"><input style="width:auto" type="checkbox" name="enabled" ${settings?.enabled?'checked':''}> Enable SMS sending for this school</label><div class="row"><div class="col field"><label>Monthly message limit</label><input type="number" name="monthly_limit" min="0" value="${limit}"></div><div class="col field"><label>Duplicate prevention window (minutes)</label><input type="number" name="duplicate_window_minutes" min="1" max="1440" value="${settings?.duplicate_window_minutes||30}"></div></div><label style="display:flex;gap:.5rem;align-items:center"><input style="width:auto" type="checkbox" name="auto_fee_confirmation" ${settings?.auto_fee_confirmation!==false?'checked':''}> Automatically confirm successful fee payments</label><label style="display:flex;gap:.5rem;align-items:center"><input style="width:auto" type="checkbox" name="auto_attendance_absence" ${settings?.auto_attendance_absence!==false?'checked':''}> Send absence SMS when a teacher saves attendance</label><button class="btn primary">Save SMS settings</button></form><hr style="border:0;border-top:1px solid var(--stone);margin:1.25rem 0"><h3>Test SMS</h3><div class="row"><div class="col field"><label>Test phone</label><input id="smsTestPhone" placeholder="0712345678"></div><div class="col field"><label>Test message</label><input id="smsTestMessage" value="Radari test SMS from ${esc(state.school?.name||'your school')}. Messaging is connected."></div></div><button class="btn secondary" id="smsTestBtn">Send test SMS</button></div>`;$('#smsSettingsForm').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.target);const row={school_id:sid,enabled:fd.get('enabled')==='on',monthly_limit:+fd.get('monthly_limit')||0,duplicate_window_minutes:+fd.get('duplicate_window_minutes')||30,auto_fee_confirmation:fd.get('auto_fee_confirmation')==='on',auto_attendance_absence:fd.get('auto_attendance_absence')==='on',updated_by:state.profile.id,updated_at:new Date().toISOString()};const {error}=await sb.from('sms_settings').upsert(row,{onConflict:'school_id'});if(error)toast(error.message,true);else{toast('SMS settings saved.');modules.sms(m);}};$('#smsTestBtn').onclick=()=>invokeSms({category:'test',recipient:$('#smsTestPhone').value,message:$('#smsTestMessage').value},$('#smsTestBtn'));};
   const activate=btn=>{$$('.tabs button').forEach(x=>x.classList.remove('active'));btn.classList.add('active');};
   $('#smsComposeTab').onclick=()=>{activate($('#smsComposeTab'));renderCompose();};$('#smsHistoryTab').onclick=()=>{activate($('#smsHistoryTab'));renderHistory();};if($('#smsTemplatesTab'))$('#smsTemplatesTab').onclick=()=>{activate($('#smsTemplatesTab'));renderTemplates();};if($('#smsSettingsTab'))$('#smsSettingsTab').onclick=()=>{activate($('#smsSettingsTab'));renderSettings();};renderCompose();
 };

@@ -20,7 +20,7 @@ Deno.serve(async (req) => {
       if (Date.now() - new Date(challenge.last_sent_at).getTime() < 60000) return json({ ok: false, message: "Please wait one minute before requesting another code." }, 429);
       const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, "0");
       const result = await sendTalkSasa([challenge.phone], `Your Radari verification code is ${code}. It expires in 10 minutes. Do not share this code.`);
-      if (!result.accepted) return json({ ok: false, message: result.payload?.message || "TalkSasa did not accept the OTP." }, 502);
+      if (!result.accepted) return json({ ok: false, message: result.payload?.message || "The verification SMS could not be sent." }, 502);
       await admin.from("sms_otp_challenges").update({ code_hash: await sha256(`${challenge.id}:${code}:${secret}`), attempts: 0, resend_count: challenge.resend_count + 1, expires_at: new Date(Date.now() + 10 * 60000).toISOString(), last_sent_at: new Date().toISOString() }).eq("id", challenge.id);
       return json({ ok: true, challenge_id: challenge.id, masked_phone: `254******${challenge.phone.slice(-3)}`, message: "A new code was sent." });
     }
@@ -55,7 +55,7 @@ Deno.serve(async (req) => {
     const result = await sendTalkSasa([phone], `Your Radari verification code is ${code}. It expires in 10 minutes. Do not share this code.`);
     if (!result.accepted) {
       await admin.from("sms_otp_challenges").delete().eq("id", id);
-      return json({ ok: false, message: result.payload?.message || "TalkSasa did not accept the OTP." }, 502);
+      return json({ ok: false, message: result.payload?.message || "The verification SMS could not be sent." }, 502);
     }
     return json({ ok: true, challenge_id: id, masked_phone: `254******${phone.slice(-3)}`, expires_in: 600, message: "Verification code sent." });
   } catch (error) {

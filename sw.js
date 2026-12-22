@@ -1,4 +1,4 @@
-const CACHE_NAME = "radari-teacher-v3";
+const CACHE_NAME = "radari-teacher-v4";
 const APP_SHELL = [
   "/", "/index.html", "/manifest.webmanifest", "/radari-icon.svg",
   "/radari-icon-192.png", "/radari-icon-512.png", "/assets/apple-touch-icon.png"

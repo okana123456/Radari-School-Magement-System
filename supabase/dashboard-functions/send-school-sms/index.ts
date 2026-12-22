@@ -143,7 +143,7 @@ export async function sendSchoolMessages(admin: any, input: {
     failed,
     skippedDuplicates,
     remaining: remaining - accepted,
-    message: `${accepted} accepted by TalkSasa${failed ? `, ${failed} failed` : ""}${skippedDuplicates ? `, ${skippedDuplicates} duplicate${skippedDuplicates === 1 ? "" : "s"} prevented` : ""}.`,
+    message: `${accepted} message${accepted === 1 ? "" : "s"} accepted for sending${failed ? `, ${failed} failed` : ""}${skippedDuplicates ? `, ${skippedDuplicates} duplicate${skippedDuplicates === 1 ? "" : "s"} prevented` : ""}.`,
   };
 }
 
@@ -219,7 +219,7 @@ Deno.serve(async (req) => {
       if (!adminRoles.includes(profile.role)) return json({ ok: false, message: "Only an administrator can send a test SMS." }, 403);
       const recipient = normalizeKenyanPhone(body.recipient || profile.phone);
       if (!recipient) return json({ ok: false, message: "Enter a valid Kenyan test phone number." }, 400);
-      const result = await sendSchoolMessages(admin, { schoolId: school.id, sentBy: profile.id, category, items: [{ recipient, recipientName: profile.full_name, message: template || `Radari test SMS from ${school.name}. TalkSasa is connected.` }] });
+      const result = await sendSchoolMessages(admin, { schoolId: school.id, sentBy: profile.id, category, items: [{ recipient, recipientName: profile.full_name, message: template || `Radari test SMS from ${school.name}. Messaging is connected.` }] });
       return json(result, result.ok ? 200 : 400);
     }
 

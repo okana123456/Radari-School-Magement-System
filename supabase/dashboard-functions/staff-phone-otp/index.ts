@@ -143,7 +143,7 @@ export async function sendSchoolMessages(admin: any, input: {
     failed,
     skippedDuplicates,
     remaining: remaining - accepted,
-    message: `${accepted} accepted by TalkSasa${failed ? `, ${failed} failed` : ""}${skippedDuplicates ? `, ${skippedDuplicates} duplicate${skippedDuplicates === 1 ? "" : "s"} prevented` : ""}.`,
+    message: `${accepted} message${accepted === 1 ? "" : "s"} accepted for sending${failed ? `, ${failed} failed` : ""}${skippedDuplicates ? `, ${skippedDuplicates} duplicate${skippedDuplicates === 1 ? "" : "s"} prevented` : ""}.`,
   };
 }
 
@@ -168,7 +168,7 @@ Deno.serve(async (req) => {
       if (Date.now() - new Date(challenge.last_sent_at).getTime() < 60000) return json({ ok: false, message: "Please wait one minute before requesting another code." }, 429);
       const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, "0");
       const result = await sendTalkSasa([challenge.phone], `Your Radari staff setup code is ${code}. It expires in 10 minutes. Do not share this code.`);
-      if (!result.accepted) return json({ ok: false, message: result.payload?.message || "TalkSasa did not accept the OTP." }, 502);
+      if (!result.accepted) return json({ ok: false, message: result.payload?.message || "The setup SMS could not be sent." }, 502);
       await admin.from("sms_otp_challenges").update({ code_hash: await sha256(`${challenge.id}:${code}:${secret}`), attempts: 0, resend_count: challenge.resend_count + 1, expires_at: new Date(Date.now() + 10 * 60000).toISOString(), last_sent_at: new Date().toISOString() }).eq("id", challenge.id);
       return json({ ok: true, message: "A new setup code was sent." });
     }

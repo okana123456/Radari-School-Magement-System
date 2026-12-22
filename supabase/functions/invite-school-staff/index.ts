@@ -153,7 +153,7 @@ Deno.serve(async (req) => {
     const siteUrl = Deno.env.get("PUBLIC_SITE_URL") || req.headers.get("origin") || "";
     const setupUrl = `${siteUrl.replace(/\/$/, "")}/#staff-otp?challenge=${challengeId}`;
     const smsResult = await sendTalkSasa([phone], `Welcome to ${school.name} on Radari. Your setup code is ${code}. Open ${setupUrl} to create your password. Code expires in 10 minutes.`);
-    if (!smsResult.accepted) return json({ ok: false, message: smsResult.payload?.message || "Staff account saved, but TalkSasa did not accept the OTP." }, 502);
+    if (!smsResult.accepted) return json({ ok: false, message: smsResult.payload?.message || "Staff account saved, but the setup SMS could not be sent." }, 502);
 
     return json({
       ok: true,
