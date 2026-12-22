@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { normalizeKenyanPhone, sendTalkSasa, sha256 } from "../_shared/talksasa.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -34,7 +35,7 @@ Deno.serve(async (req) => {
     const body = await req.json();
     const email = cleanText(body.email).toLowerCase();
     const full_name = cleanText(body.full_name);
-    const phone = cleanText(body.phone);
+    const phone = normalizeKenyanPhone(body.phone);
     const role = ["teacher", "finance", "headteacher", "admin"].includes(cleanText(body.role)) ? cleanText(body.role) : "teacher";
     const tsc_number = cleanText(body.tsc_number);
     const qualification = cleanText(body.qualification);
@@ -47,8 +48,8 @@ Deno.serve(async (req) => {
     const class_teacher_grade = cleanText(body.class_teacher_grade);
     const class_teacher_stream = cleanText(body.class_teacher_stream);
 
-    if (!email || !full_name) {
-      return json({ ok: false, message: "Enter the teacher name and email address." }, 400);
+    if (!email || !full_name || !phone) {
+      return json({ ok: false, message: "Enter the staff name, email address, and a valid Kenyan phone number." }, 400);
     }
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -87,29 +88,22 @@ Deno.serve(async (req) => {
       invited_by: callerProfile.email,
     };
 
-    const { data: inviteData, error: inviteErr } = await admin.auth.admin.inviteUserByEmail(email, {
-      data: metadata,
-      redirectTo: req.headers.get("origin") || undefined,
-    });
-    if (inviteErr && !String(inviteErr.message || "").toLowerCase().includes("already")) {
-      return json({ ok: false, message: inviteErr.message }, 400);
-    }
-
-    let invitedUserId = inviteData?.user?.id || null;
+    const { data: existingProfile } = await admin.from("users").select("id,school_id,phone").eq("email", email).maybeSingle();
+    if (existingProfile && existingProfile.school_id !== school.id) return json({ ok: false, message: "That email belongs to an account in another school." }, 409);
+    if (existingProfile?.phone && normalizeKenyanPhone(existingProfile.phone) !== phone) return json({ ok: false, message: "That existing account uses a different phone number. Ask the account holder or Radari support to update it." }, 409);
+    let invitedUserId = existingProfile?.id || null;
     if (!invitedUserId) {
-      const { data: existingProfile } = await admin
-        .from("users")
-        .select("id")
-        .eq("email", email)
-        .maybeSingle();
-      invitedUserId = existingProfile?.id || null;
+      const temporaryPassword = `${crypto.randomUUID()}Aa1!`;
+      const { data: created, error: createErr } = await admin.auth.admin.createUser({ email, password: temporaryPassword, email_confirm: true, user_metadata: metadata });
+      if (createErr || !created.user) return json({ ok: false, message: createErr?.message || "Could not create the staff account." }, 400);
+      invitedUserId = created.user.id;
     }
     if (invitedUserId) {
       await admin.from("users").upsert({
         id: invitedUserId,
         email,
         full_name,
-        phone: phone || null,
+        phone,
         role,
         school_id: school.id,
       }, { onConflict: "id" });
@@ -120,7 +114,7 @@ Deno.serve(async (req) => {
       user_id: invitedUserId,
       full_name,
       email,
-      phone: phone || null,
+      phone,
       tsc_number: tsc_number || null,
       qualification: qualification || null,
       specialisation: specialisation || null,
@@ -147,11 +141,27 @@ Deno.serve(async (req) => {
     const { error: teacherErr } = await teacherQuery;
     if (teacherErr) return json({ ok: false, message: teacherErr.message }, 400);
 
+    const challengeId = crypto.randomUUID();
+    const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, "0");
+    const secret = Deno.env.get("OTP_HASH_SECRET") || serviceKey;
+    await admin.from("sms_otp_challenges").insert({
+      id: challengeId, phone, email, purpose: "staff_invite",
+      code_hash: await sha256(`${challengeId}:${code}:${secret}`),
+      signup_payload: { user_id: invitedUserId, email, full_name, school_id: school.id },
+      expires_at: new Date(Date.now() + 10 * 60000).toISOString(),
+    });
+    const siteUrl = Deno.env.get("PUBLIC_SITE_URL") || req.headers.get("origin") || "";
+    const setupUrl = `${siteUrl.replace(/\/$/, "")}/#staff-otp?challenge=${challengeId}`;
+    const smsResult = await sendTalkSasa([phone], `Welcome to ${school.name} on Radari. Your setup code is ${code}. Open ${setupUrl} to create your password. Code expires in 10 minutes.`);
+    if (!smsResult.accepted) return json({ ok: false, message: smsResult.payload?.message || "Staff account saved, but TalkSasa did not accept the OTP." }, 502);
+
     return json({
       ok: true,
-      message: inviteErr ? "Staff record saved. This email already exists, so ask the teacher to use forgot password if needed." : "Invitation sent. The teacher should open the email and create a password.",
+      message: "Staff account created and a setup OTP was sent by SMS.",
       school: school.name,
       user_id: invitedUserId,
+      challenge_id: challengeId,
+      masked_phone: `254******${phone.slice(-3)}`,
     });
   } catch (error) {
     return json({ ok: false, message: error instanceof Error ? error.message : "Invitation failed." }, 500);

@@ -1107,8 +1107,6 @@ function buildStrandPicker(container, strands, selectedId, onChange){
     <input type="hidden" class="sp-val" value="${current?current.id:''}">
     <div class="strand-dropdown sp-drop"></div>
   </div>`;
-  if(role==='teacher') document.body.insertAdjacentHTML('beforeend',`<div class="teacher-quickbar" aria-label="Teacher quick actions"><button data-quick-route="attendance"><i class="ti ti-calendar-check"></i>Attendance</button><button data-quick-route="grading"><i class="ti ti-clipboard-check"></i>Marks</button><button data-quick-route="lessons"><i class="ti ti-book-2"></i>Lessons</button><button data-quick-route="assignments"><i class="ti ti-notebook"></i>Work</button></div>`);
-
   const inp=container.querySelector('.sp-input');
   const hid=container.querySelector('.sp-val');
   const drop=container.querySelector('.sp-drop');
@@ -1286,8 +1284,8 @@ function viewLogin(){
         <button class="btn primary block" type="submit" id="loginBtn">Sign in</button>
       </form>
       <div class="divider">or</div>
-      <button class="btn secondary block" id="magicLogin">Email me a sign-in link</button>
-      <button class="btn secondary block" id="phoneLogin" style="margin-top:.6rem">Sign in with phone code</button>
+      <button class="btn secondary block" id="phoneLogin">Use phone verification code</button>
+      <button class="btn secondary block" id="magicLogin" style="margin-top:.6rem">Email me a sign-in link</button>
       <button class="btn secondary block" id="toSignup">Create an account</button>
     </div></div>
   </div>`;
@@ -1330,21 +1328,25 @@ function viewPhoneLogin(){
     <div class="auth-form"><div class="inner"><div class="mobile-brand"><div class="brand-mark" style="color:var(--green)">${APP_NAME}</div></div>
       <h2>Sign in with phone</h2><p class="small muted">Use the phone number saved on your account. SMS sign-in must be enabled by Radari support.</p>
       <form id="phoneOtpForm" class="stack"><div class="field"><label>Phone number</label><input name="phone" type="tel" autocomplete="tel" placeholder="+2547XXXXXXXX" required></div><button class="btn primary block">Send code</button></form>
-      <form id="verifyOtpForm" class="stack" style="display:none;margin-top:1rem"><div class="field"><label>6-digit code</label><input name="token" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></div><button class="btn primary block">Verify and sign in</button></form>
+      <form id="verifyOtpForm" class="stack" style="display:none;margin-top:1rem"><div class="field"><label>6-digit code</label><input name="token" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></div><button class="btn primary block">Verify and sign in</button><button class="btn secondary block" id="resendLoginOtp" type="button">Resend code</button></form>
       <button id="phoneBack" class="btn secondary block" style="margin-top:1rem">Back to sign in</button>
     </div></div></div>`;
-  let phone='';
+  let challengeId='';
   $('#phoneBack').onclick=viewLogin;
   $('#phoneOtpForm').onsubmit=async e=>{
-    e.preventDefault(); phone=String(new FormData(e.target).get('phone')||'').replace(/^0/,'+254');
-    const {error}=await sb.auth.signInWithOtp({phone});
-    if(error){ toast(error.message,true); return; }
+    e.preventDefault(); const phone=String(new FormData(e.target).get('phone')||'');
+    const {data,error}=await sb.functions.invoke('phone-login-otp',{body:{action:'start',phone}});
+    if(error||data?.ok===false){ toast(data?.message||error?.message||'Could not send the code.',true); return; }
+    challengeId=data.challenge_id;
     $('#verifyOtpForm').style.display='block'; toast('Code sent. Enter it below.');
   };
+  $('#resendLoginOtp').onclick=async()=>{const {data,error}=await sb.functions.invoke('phone-login-otp',{body:{action:'resend',challenge_id:challengeId}});toast(data?.message||error?.message||'Code sent.',!!error||data?.ok===false);};
   $('#verifyOtpForm').onsubmit=async e=>{
     e.preventDefault(); const token=String(new FormData(e.target).get('token')||'');
-    const {error}=await sb.auth.verifyOtp({phone,token,type:'sms'});
-    if(error){ toast(error.message,true); return; }
+    const {data,error}=await sb.functions.invoke('phone-login-otp',{body:{action:'verify',challenge_id:challengeId,code:token}});
+    if(error||data?.ok===false){ toast(data?.message||error?.message||'Verification failed.',true); return; }
+    const verified=await sb.auth.verifyOtp({token_hash:data.token_hash,type:'magiclink'});
+    if(verified.error){toast(verified.error.message,true);return;}
     await boot();
   };
 }
@@ -1376,7 +1378,7 @@ function viewSignup(){
         <div id="signupHint" class="small muted" style="line-height:1.5"></div>
         <div class="field"><label>Full name</label><input name="full_name" required></div>
         <div class="field"><label>Email address</label><input name="email" type="email" required></div>
-        <div class="field"><label>Phone number</label><input name="phone" type="tel" placeholder="07XX XXX XXX"></div>
+        <div class="field"><label>Phone number</label><input name="phone" type="tel" placeholder="07XX XXX XXX" required><div class="small muted" style="margin-top:.3rem">We will send a 6-digit verification code by SMS.</div></div>
         <div class="field" id="schoolCodeWrap"><label>School code</label><input name="school_code" id="schoolCode" placeholder="Provided by the school admin">
         </div>
         <div class="field" id="schoolNameWrap" style="display:none"><label>School or workspace name</label><input name="school_name" id="schoolName" placeholder="e.g. Green Valley Primary">
@@ -1450,19 +1452,65 @@ function viewSignup(){
       toast('Enter the school or workspace name.', true); return;
     }
     const btn=$('#signupBtn'); btn.disabled=true; btn.textContent='Creating account';
-    const { error } = await sb.auth.signUp({
-      email:f.get('email'), password:pwd,
-      options:{ data:{
-        full_name:f.get('full_name'), phone:f.get('phone'),
-        school_code:String(f.get('school_code')||'').trim(),
-        school_name:String(f.get('school_name')||'').trim(),
-        signup_type:signupType,
-        role
-      }, emailRedirectTo: window.location.href.split('#')[0] }
-    });
+    const signupPayload={
+      full_name:f.get('full_name'), email:f.get('email'), phone:f.get('phone'),
+      school_code:String(f.get('school_code')||'').trim(),
+      school_name:String(f.get('school_name')||'').trim(), signup_type:signupType, role
+    };
+    const { data, error } = await sb.functions.invoke('start-phone-signup',{body:signupPayload});
     btn.disabled=false; btn.textContent='Create account';
-    if(error){ toast(error.message,true); return; }
-    viewCheckEmail(f.get('email'));
+    if(error || data?.ok===false){ toast(data?.message||error?.message||'Could not send the verification code.',true); return; }
+    viewSignupOtp({email:String(f.get('email')),password:pwd},data.challenge_id,data.masked_phone);
+  };
+}
+
+function viewSignupOtp(credentials,challengeId,maskedPhone){
+  document.body.innerHTML=`<div id="progress"></div><div id="toast" class="toast"></div><div class="auth">${brandPanel()}
+    <div class="auth-form"><div class="inner"><div class="mobile-brand"><div class="brand-mark" style="color:var(--green)">${APP_NAME}</div></div>
+      <h2>Verify your phone</h2><p class="muted">Enter the 6-digit code sent to <b>${esc(maskedPhone||'your phone')}</b>.</p>
+      <form id="signupOtpForm" class="stack"><div class="field"><label>Verification code</label><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required></div><button class="btn primary block" id="verifySignupOtp">Verify and create account</button></form>
+      <button class="btn secondary block" id="resendSignupOtp" style="margin-top:.75rem">Resend code</button>
+      <button class="btn secondary block" id="restartSignup" style="margin-top:.75rem">Change details</button>
+      <p class="small muted" style="margin-top:1rem">The code expires after 10 minutes. You can resend after one minute.</p>
+    </div></div></div>`;
+  $('#restartSignup').onclick=viewSignup;
+  $('#resendSignupOtp').onclick=async()=>{
+    const btn=$('#resendSignupOtp');btn.disabled=true;btn.textContent='Sending...';
+    const {data,error}=await sb.functions.invoke('start-phone-signup',{body:{challenge_id:challengeId}});
+    btn.disabled=false;btn.textContent='Resend code';toast(data?.message||error?.message||'Code sent.',!!error||data?.ok===false);
+  };
+  $('#signupOtpForm').onsubmit=async e=>{
+    e.preventDefault();const code=String(new FormData(e.target).get('code')||'');const btn=$('#verifySignupOtp');btn.disabled=true;btn.textContent='Verifying...';
+    const {data,error}=await sb.functions.invoke('verify-phone-signup',{body:{challenge_id:challengeId,code,password:credentials.password}});
+    if(error||data?.ok===false){btn.disabled=false;btn.textContent='Verify and create account';toast(data?.message||error?.message||'Verification failed.',true);return;}
+    const signed=await sb.auth.signInWithPassword({email:credentials.email,password:credentials.password});
+    credentials.password='';
+    if(signed.error){viewLogin();setTimeout(()=>toast('Phone verified. Sign in with your new password.'),200);return;}
+    await boot();
+  };
+}
+
+function viewStaffOtp(){
+  const params=new URLSearchParams(location.hash.split('?')[1]||'');
+  const challengeId=params.get('challenge')||'';
+  document.body.innerHTML=`<div id="progress"></div><div id="toast" class="toast"></div><div class="auth">${brandPanel()}
+    <div class="auth-form"><div class="inner"><div class="mobile-brand"><div class="brand-mark" style="color:var(--green)">${APP_NAME}</div></div>
+      <h2>Set up your staff account</h2><p class="small muted">Enter the SMS code sent by your school and choose your Radari password.</p>
+      <form id="staffOtpForm" class="stack"><div class="field"><label>6-digit setup code</label><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></div><div class="field"><label>New password</label><div class="password-wrap"><input name="password" id="staffPassword" type="password" required><button type="button" class="password-toggle" id="staffShowPassword">Show</button></div></div><div class="field"><label>Confirm password</label><input name="password2" type="password" required></div><button class="btn primary block" id="staffVerifyBtn">Verify and sign in</button></form>
+      <button class="btn secondary block" id="staffResend" style="margin-top:.75rem">Resend code</button><button class="btn secondary block" id="staffBack" style="margin-top:.75rem">Back to sign in</button>
+    </div></div></div>`;
+  $('#staffBack').onclick=()=>{history.replaceState(null,'','#login');viewLogin();};
+  $('#staffShowPassword').onclick=()=>{const inp=$('#staffPassword');inp.type=inp.type==='password'?'text':'password';$('#staffShowPassword').textContent=inp.type==='password'?'Show':'Hide';};
+  $('#staffResend').onclick=async()=>{const {data,error}=await sb.functions.invoke('staff-phone-otp',{body:{action:'resend',challenge_id:challengeId}});toast(data?.message||error?.message||'Code sent.',!!error||data?.ok===false);};
+  $('#staffOtpForm').onsubmit=async e=>{
+    e.preventDefault();const f=new FormData(e.target);const password=String(f.get('password')||'');
+    if(password!==f.get('password2')){toast('Passwords do not match.',true);return;}
+    const btn=$('#staffVerifyBtn');btn.disabled=true;btn.textContent='Verifying...';
+    const {data,error}=await sb.functions.invoke('staff-phone-otp',{body:{action:'verify',challenge_id:challengeId,code:f.get('code'),password}});
+    if(error||data?.ok===false){btn.disabled=false;btn.textContent='Verify and sign in';toast(data?.message||error?.message||'Verification failed.',true);return;}
+    const signed=await sb.auth.signInWithPassword({email:data.email,password});
+    if(signed.error){viewLogin();setTimeout(()=>toast('Account verified. Sign in with your new password.'),200);return;}
+    history.replaceState(null,'','#dashboard');await boot();
   };
 }
 
@@ -1654,6 +1702,9 @@ const NAV_GROUPS = [
     { id:'teachers',    label:'Staff Management', icon:'ti-school',           roles:['admin','headteacher'] },
     { id:'leave',       label:'Leave & Cover',    icon:'ti-calendar-off',     roles:['admin','headteacher','teacher'] },
   ]},
+  { label:'Communication', items:[
+    { id:'sms',         label:'SMS Centre',       icon:'ti-message-2',        roles:['admin','headteacher','teacher','finance'] },
+  ]},
   { label:'Finance', items:[
     { id:'fees',        label:'My Fees',          icon:'ti-wallet',           roles:['parent'] },
     { id:'fees',        label:'Fees',             icon:'ti-wallet',           roles:['admin','headteacher','finance'] },
@@ -1685,6 +1736,7 @@ function buildNav(role, currentRoute){
       { id:'grading', label:'Grading', icon:'ti-clipboard-check' },
       { id:'analytics', label:'Analytics', icon:'ti-chart-line' },
       { id:'reports', label:'Reports', icon:'ti-file-text' },
+      { id:'sms', label:'SMS Centre', icon:'ti-message-2' },
       { id:'subscription', label:'Subscription', icon:'ti-credit-card' },
       { id:'settings', label:'Settings', icon:'ti-settings' },
     ];
@@ -1700,6 +1752,7 @@ function buildNav(role, currentRoute){
       { id:'grading', label:'CBC grading', icon:'ti-clipboard-check' },
       { id:'lessons', label:'Lesson plans', icon:'ti-book-2' },
       { id:'assignments', label:'Assignments', icon:'ti-notebook' },
+      { id:'sms', label:'SMS Centre', icon:'ti-message-2' },
       ...(isClassTeacher()?[{ id:'reports', label:'Report cards', icon:'ti-file-text' }]:[]),
       { id:'leave', label:'Leave', icon:'ti-calendar-off' },
       { id:'settings', label:'Settings', icon:'ti-settings' },
@@ -1712,6 +1765,7 @@ function buildNav(role, currentRoute){
     const financeItems=[
       { id:'dashboard', label:'Home', icon:'ti-home' },
       { id:'fees', label:'Fees', icon:'ti-wallet' },
+      { id:'sms', label:'SMS Centre', icon:'ti-message-2' },
       { id:'settings', label:'Settings', icon:'ti-settings' },
     ];
     return '<div class="nav-group"><div class="nav-group-label">Finance workspace</div><nav class="nav">'
@@ -1764,6 +1818,7 @@ function viewShell(){
       <main id="main"></main>
     </div>
   </div>`;
+  if(role==='teacher') document.body.insertAdjacentHTML('beforeend',`<div class="teacher-quickbar" aria-label="Teacher quick actions"><button data-quick-route="attendance"><i class="ti ti-calendar-check"></i>Attendance</button><button data-quick-route="grading"><i class="ti ti-clipboard-check"></i>Marks</button><button data-quick-route="sms"><i class="ti ti-message-2"></i>SMS</button><button data-quick-route="assignments"><i class="ti ti-notebook"></i>Work</button></div>`);
   $('#signOut').onclick = async (e)=>{e.preventDefault(); await sb.auth.signOut(); location.reload();};
   $('#menuBtn').onclick = ()=>{ $('#sidebar').classList.add('open'); $('#scrim').classList.add('show'); };
   $('#scrim').onclick   = ()=>{ $('#sidebar').classList.remove('open'); $('#scrim').classList.remove('show'); };
@@ -1854,13 +1909,13 @@ function findNavItem(id){
 function canAccessRoute(route){
   if(!state.profile) return false;
   if(isPlatformOwner()) return ['owner','settings','dashboard'].includes(route);
-  if(isIndividualTeacher()) return ['dashboard','students','subjects','attendance','grading','analytics','reports','subscription','settings'].includes(route);
+  if(isIndividualTeacher()) return ['dashboard','students','subjects','attendance','grading','analytics','reports','sms','subscription','settings'].includes(route);
   if(isSchoolTeacher()){
-    const allowed=['dashboard','students','subjects','attendance','grading','lessons','assignments','leave','settings'];
+    const allowed=['dashboard','students','subjects','attendance','grading','lessons','assignments','sms','leave','settings'];
     if(isClassTeacher()) allowed.push('reports');
     return allowed.includes(route);
   }
-  if(isFinanceRole()) return ['dashboard','fees','settings'].includes(route);
+  if(isFinanceRole()) return ['dashboard','fees','sms','settings'].includes(route);
   const item=findNavItem(route);
   return !!item && item.roles.includes(state.profile.role);
 }
@@ -2873,7 +2928,13 @@ modules.attendance = async (m)=>{
       status.textContent=`Saved ${new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}`; status.className='save-state saved';
       trackTeacherEvent('attendance_saved',{date,grade:grade||null,stream:stream||null,count:rows.length});
       rows.forEach(r=>a.querySelector(`tr[data-id="${r.student_id}"]`)?.classList.add('marked'));
-      if(showToast) toast('Attendance saved');
+      if(showToast){
+        toast('Attendance saved');
+        for(const attendanceStatus of ['absent','late']){
+          const ids=rows.filter(r=>r.status===attendanceStatus).map(r=>r.student_id);
+          if(ids.length) sb.functions.invoke('send-school-sms',{body:{category:'attendance',automatic:true,student_ids:ids,date,context:{status:attendanceStatus,date:dateDMY(date)}}});
+        }
+      }
     };
     a.querySelectorAll('.score-btn').forEach(b=>b.onclick=()=>{
       b.parentNode.querySelectorAll('.score-btn').forEach(x=>x.classList.remove('active'));
@@ -4818,11 +4879,11 @@ modules.teachers = async (m)=>{
       `:`<div class="empty"><i class="ti ti-school"></i><div>No teachers yet.</div></div>`}</div>`;
   if(canManageStaff) $('#add').onclick = ()=>{
     m.innerHTML = `<div class="card" style="max-width:720px"><h2>Invite staff login</h2>
-      <p class="muted small">The teacher will receive an email invitation, create their own password, then sign in using this school workspace.</p>
+      <p class="muted small">The staff member will receive a TalkSasa SMS with a setup code and link, then create their own password.</p>
       <form id="f" class="stack">
         <div class="row"><div class="col field"><label>Full name</label><input name="full_name" required></div>
           <div class="col field"><label>TSC number</label><input name="tsc_number"></div></div>
-        <div class="row"><div class="col field"><label>Phone</label><input name="phone"></div>
+        <div class="row"><div class="col field"><label>Phone *</label><input name="phone" type="tel" required placeholder="07XX XXX XXX"></div>
           <div class="col field"><label>Email *</label><input name="email" type="email" required></div></div>
         <div class="row"><div class="col field"><label>Qualification</label><input name="qualification"></div>
           <div class="col field"><label>Specialisation</label><input name="specialisation"></div></div>
@@ -4863,9 +4924,9 @@ modules.teachers = async (m)=>{
         btn.disabled=false; btn.innerHTML='<i class="ti ti-send"></i> Send invitation';
         return;
       }
-      toast(data?.message || 'Teacher invitation sent.');
-      if(f.phone && confirm('Invitation sent. Would you also like to notify the teacher on WhatsApp?')){
-        openWhatsAppMessage(f.phone,`Hello ${f.full_name}, ${state.school?.name||'your school'} has invited you to Radari. Please check ${f.email} for the secure invitation link, create your password, and sign in.`);
+      toast(data?.message || 'Staff setup OTP sent.');
+      if(f.phone && confirm('Setup OTP sent. Would you also like to remind the staff member on WhatsApp?')){
+        openWhatsAppMessage(f.phone,`Hello ${f.full_name}, ${state.school?.name||'your school'} has invited you to Radari. Please check your SMS for the setup code and link.`);
       }
       navigate('teachers');
     };
@@ -5467,6 +5528,8 @@ modules.fees = async (m)=>{
       // Update fee balance
       const { error:uErr } = await sb.from('fee_balances').update({ amount_paid: newPaid }).eq('id',balId);
       if(uErr){ toast('Failed to update balance: '+uErr.message,true); return; }
+
+      sb.functions.invoke('send-school-sms',{body:{category:'fee_confirmation',automatic:true,student_ids:[payStudentId],context:{amount,receipt:f.reference||'School receipt',balance:Math.max(0,+bal.amount_due-newPaid)}}});
 
       toast(`Payment of KSh ${amount.toLocaleString()} recorded successfully.`);
       navigate('fees');
@@ -6150,17 +6213,86 @@ modules.notices = async (m)=>{
         <div class="field"><label>Title</label><input name="title" required></div>
         <div class="field"><label>Audience</label><select name="audience"><option>all</option><option>teachers</option><option>parents</option></select></div>
         <div class="field"><label>Body</label><textarea name="body" rows="5"></textarea></div>
+        <label class="small" style="display:flex;gap:.5rem;align-items:center"><input name="send_sms" type="checkbox" style="width:auto"> Also send this announcement by SMS</label>
         <div><button class="btn primary">Post</button> <button type="button" class="btn secondary" id="c">Cancel</button></div>
       </form></div>`;
     $('#c').onclick=()=>navigate('notices');
     $('#f').onsubmit = async (e)=>{
       e.preventDefault();
       const f=Object.fromEntries(new FormData(e.target));
+      const sendSms=f.send_sms==='on';delete f.send_sms;
       f.school_id=sid; f.posted_by=state.profile.id;
       const { error } = await sb.from('notices').insert(f);
-      if(error) toast(error.message,true); else { toast('Posted'); navigate('notices'); }
+      if(error) toast(error.message,true); else {
+        if(sendSms){
+          const category=f.audience==='teachers'?'staff_announcement':'announcement';
+          const {data:smsData,error:smsError}=await sb.functions.invoke('send-school-sms',{body:{category,announcement:`${f.title}: ${f.body}`,message:'{message} - {school}'}});
+          toast(smsError||smsData?.ok===false?`Notice posted, but SMS failed: ${smsData?.message||smsError?.message}`:'Notice posted and SMS accepted.',!!smsError||smsData?.ok===false);
+        }else toast('Posted');
+        navigate('notices');
+      }
     };
   };
+};
+
+/* --- TALKSASA SMS CENTRE --- */
+modules.sms = async (m)=>{
+  const sid=state.profile.school_id;
+  const isAdmin=['admin','headteacher'].includes(state.profile.role);
+  const role=state.profile.role;
+  const monthStart=new Date();monthStart.setDate(1);monthStart.setHours(0,0,0,0);
+  const [{data:settings},{data:templates=[]},{data:history=[]},{count:used=0},{data:rawStudents=[]}]=await Promise.all([
+    sb.from('sms_settings').select('*').eq('school_id',sid).maybeSingle(),
+    sb.from('sms_templates').select('*').eq('school_id',sid).order('name'),
+    sb.from('sms_messages').select('*').eq('school_id',sid).order('created_at',{ascending:false}).limit(100),
+    sb.from('sms_messages').select('id',{count:'exact',head:true}).eq('school_id',sid).in('provider_status',['accepted','delivered']).gte('created_at',monthStart.toISOString()),
+    sb.from('students').select('id,full_name,grade,stream,admission_number,contact_phone,contact_phone2').eq('school_id',sid).order('full_name'),
+  ]);
+  const students=filterStudentsForTeacher(rawStudents);
+  const grades=sortGrades([...new Set(students.map(s=>s.grade).filter(Boolean))]);
+  const streams=[...new Set(students.map(s=>s.stream).filter(Boolean))].sort();
+  const limit=Number(settings?.monthly_limit||1000), remaining=Math.max(0,limit-Number(used||0));
+  const categoryOptions=role==='finance'
+    ? [['fee_reminder','Outstanding fee reminder'],['individual','Individual learner']]
+    : role==='teacher'
+      ? [['class','Class-specific message'],['attendance','Attendance notification'],['results','Examination results'],['individual','Individual learner'],['announcement','Parent announcement']]
+      : [['announcement','School announcement'],['class','Class-specific message'],['staff_announcement','All staff'],['fee_reminder','Outstanding fee reminder'],['attendance','Attendance notification'],['results','Examination results'],['individual','Individual learner']];
+  const statusBadge=status=>status==='delivered'?'':status==='accepted'?'amber':'terra';
+  m.innerHTML=`<div class="section-title"><div><h1 style="margin:0">SMS Centre</h1><p class="small muted">TalkSasa &middot; Sender ID <b>RUDDER</b></p></div></div>
+    <div class="metrics"><div class="metric"><div class="num">${used||0}</div><div class="lbl">Accepted this month</div></div><div class="metric"><div class="num">${remaining}</div><div class="lbl">Remaining</div></div><div class="metric"><div class="num">${settings?.enabled?'On':'Off'}</div><div class="lbl">SMS status</div></div><div class="metric"><div class="num">${history.filter(x=>x.provider_status==='delivered').length}</div><div class="lbl">Confirmed delivered</div></div></div>
+    ${!settings?.enabled?`<div class="card" style="border-color:var(--amber)"><b>SMS sending is disabled</b><p class="small muted">A school administrator must enable it below before messages or automatic notifications can be sent.</p></div>`:''}
+    <div class="tabs" style="margin:1rem 0"><button class="active" id="smsComposeTab">Compose</button><button id="smsHistoryTab">History</button>${isAdmin?`<button id="smsTemplatesTab">Templates</button><button id="smsSettingsTab">Settings</button>`:''}</div>
+    <div id="smsPanel"></div>`;
+
+  const invokeSms=async(payload,button)=>{
+    if(button){button.disabled=true;button.textContent='Sending...';}
+    const {data,error}=await sb.functions.invoke('send-school-sms',{body:payload});
+    if(button){button.disabled=false;button.textContent='Send SMS';}
+    if(error||data?.ok===false){toast(data?.message||error?.message||'SMS sending failed.',true);return false;}
+    toast(data?.message||'SMS accepted by TalkSasa.');setTimeout(()=>modules.sms(m),500);return true;
+  };
+  const renderCompose=()=>{
+    $('#smsPanel').innerHTML=`<div class="card"><h3>Send SMS</h3><form id="smsComposeForm" class="stack">
+      <div class="row"><div class="col field"><label>Message type</label><select name="category" id="smsCategory">${categoryOptions.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></div><div class="col field"><label>Template</label><select id="smsTemplate"><option value="">Write a message</option>${templates.map(t=>`<option value="${t.id}" data-category="${esc(t.category)}">${esc(t.name)}</option>`).join('')}</select></div></div>
+      <div class="row"><div class="col field"><label>Class</label><select name="grade" id="smsGrade"><option value="">All permitted classes</option>${grades.map(g=>`<option>${esc(g)}</option>`).join('')}</select></div><div class="col field"><label>Stream</label><select name="stream" id="smsStream"><option value="">All streams</option>${streams.map(s=>`<option>${esc(s)}</option>`).join('')}</select></div></div>
+      <div class="field" id="smsStudentWrap" style="display:none"><label>Learner</label><select id="smsStudent"><option value="">Select learner</option>${students.map(s=>`<option value="${s.id}">${esc(s.full_name)} - ${esc([s.grade,s.stream].filter(Boolean).join(' '))}${s.contact_phone||s.contact_phone2?'':' (no phone)'}</option>`).join('')}</select></div>
+      <div class="row"><div class="col field" id="smsDateWrap" style="display:none"><label>Attendance date</label><input name="date" type="date" value="${localDateISO()}"></div><div class="col field" id="smsTermWrap" style="display:none"><label>Term</label><select name="term"><option>1</option><option>2</option><option>3</option></select></div><div class="col field" id="smsYearWrap" style="display:none"><label>Year</label><input name="year" type="number" value="${new Date().getFullYear()}"></div></div>
+      <div class="field" id="smsAnnouncementWrap" style="display:none"><label>Announcement</label><textarea name="announcement" rows="3" placeholder="Type the announcement parents or staff should receive"></textarea></div>
+      <div class="field"><label>Message</label><textarea name="message" id="smsMessage" rows="5" maxlength="1000" placeholder="Type the SMS message or select a template"></textarea><div class="small muted"><span id="smsChars">0</span>/1000 characters. Variables: {student}, {school}, {balance}, {amount}, {receipt}, {status}, {date}, {score}, {term}, {year}, {message}</div></div>
+      <div class="small muted" id="smsAudienceHint"></div><div><button class="btn primary" id="smsSendBtn">Send SMS</button></div>
+    </form></div>`;
+    const syncFields=()=>{const c=$('#smsCategory').value;$('#smsStudentWrap').style.display=c==='individual'?'':'none';$('#smsDateWrap').style.display=c==='attendance'?'':'none';$('#smsTermWrap').style.display=c==='results'?'':'none';$('#smsYearWrap').style.display=c==='results'?'':'none';$('#smsAnnouncementWrap').style.display=['announcement','staff_announcement'].includes(c)?'':'none';$('#smsAudienceHint').textContent=c==='fee_reminder'?'Only learners with an outstanding balance and a valid parent phone will receive this message.':c==='attendance'?'Only learners marked absent or late on the selected date will receive this message.':c==='results'?'Only learners with recorded results will receive this message.':'Messages go only to valid phone numbers inside your school and permitted classes.';};
+    $('#smsCategory').onchange=()=>{syncFields();const category=$('#smsCategory').value;const matching=templates.find(t=>t.category===category)||(category==='staff_announcement'?templates.find(t=>t.category==='announcement'):null);if(matching){$('#smsTemplate').value=matching.id;$('#smsMessage').value=matching.body;}else{$('#smsTemplate').value='';$('#smsMessage').value='';}$('#smsMessage').dispatchEvent(new Event('input'));};
+    $('#smsTemplate').onchange=()=>{const t=templates.find(x=>x.id===$('#smsTemplate').value);if(t){$('#smsCategory').value=t.category;$('#smsMessage').value=t.body;syncFields();$('#smsMessage').dispatchEvent(new Event('input'));}};
+    $('#smsMessage').oninput=()=>$('#smsChars').textContent=$('#smsMessage').value.length;
+    $('#smsCategory').onchange();
+    $('#smsComposeForm').onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));const c=$('#smsCategory').value;if(c==='individual'&&!$('#smsStudent').value){toast('Choose the learner to message.',true);return;}if(['announcement','staff_announcement'].includes(c)&&!f.announcement){toast('Type the announcement first.',true);return;}if(!f.message){toast('Write a message or choose a template.',true);return;}const target=c==='individual'?[$('#smsStudent').value]:[];if(!confirm('Send this SMS now? TalkSasa charges may apply.'))return;await invokeSms({...f,category:c,template_id:$('#smsTemplate').value||null,student_ids:target},$('#smsSendBtn'));};
+  };
+  const renderHistory=()=>{$('#smsPanel').innerHTML=`<div class="card"><div class="section-title"><div><h3>SMS history</h3><p class="small muted">Accepted means TalkSasa accepted the request. Delivered appears only after a delivery callback confirms it.</p></div></div>${history.length?`<div class="owner-table-wrap"><table><thead><tr><th>Time</th><th>Recipient</th><th>Type</th><th>Message</th><th>Status</th><th>Reference</th></tr></thead><tbody>${history.map(x=>`<tr><td class="small">${new Date(x.created_at).toLocaleString('en-GB')}</td><td>${esc(x.recipient_name||x.recipient)}<div class="small muted">${esc(x.recipient)}</div></td><td>${esc(x.category.replace(/_/g,' '))}</td><td class="small">${esc(x.message.slice(0,120))}${x.message.length>120?'...':''}</td><td><span class="badge ${statusBadge(x.provider_status)}">${esc(x.provider_status)}</span></td><td class="small muted">${esc(x.provider_reference||'--')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty"><i class="ti ti-message-2"></i><div>No SMS messages yet.</div></div>'}</div>`;};
+  const renderTemplates=()=>{$('#smsPanel').innerHTML=`<div class="row" style="align-items:flex-start"><div class="col card"><h3>Message templates</h3>${templates.map(t=>`<div style="padding:.7rem 0;border-bottom:1px solid var(--stone)"><b>${esc(t.name)}</b><div class="small muted">${esc(t.category.replace(/_/g,' '))}</div><div class="small">${esc(t.body)}</div>${!t.is_system?`<button class="link-btn delete-sms-template" data-id="${t.id}" style="margin-top:.35rem">Delete</button>`:''}</div>`).join('')}</div><div class="col card"><h3>Create template</h3><form id="smsTemplateForm" class="stack"><div class="field"><label>Name</label><input name="name" required></div><div class="field"><label>Category</label><select name="category">${[['custom','Custom'],...categoryOptions].map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></div><div class="field"><label>Message</label><textarea name="body" rows="6" required></textarea></div><button class="btn primary">Save template</button></form></div></div>`;$('#smsTemplateForm').onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.school_id=sid;f.created_by=state.profile.id;const {error}=await sb.from('sms_templates').insert(f);if(error)toast(error.message,true);else{toast('Template saved.');modules.sms(m);}};$$('.delete-sms-template').forEach(btn=>btn.onclick=async()=>{if(!confirm('Delete this template?'))return;const {error}=await sb.from('sms_templates').delete().eq('id',btn.dataset.id);if(error)toast(error.message,true);else modules.sms(m);});};
+  const renderSettings=()=>{$('#smsPanel').innerHTML=`<div class="card" style="max-width:720px"><h3>SMS controls</h3><form id="smsSettingsForm" class="stack"><label style="display:flex;gap:.5rem;align-items:center"><input style="width:auto" type="checkbox" name="enabled" ${settings?.enabled?'checked':''}> Enable SMS sending for this school</label><div class="row"><div class="col field"><label>Monthly message limit</label><input type="number" name="monthly_limit" min="0" value="${limit}"></div><div class="col field"><label>Duplicate prevention window (minutes)</label><input type="number" name="duplicate_window_minutes" min="1" max="1440" value="${settings?.duplicate_window_minutes||30}"></div></div><label style="display:flex;gap:.5rem;align-items:center"><input style="width:auto" type="checkbox" name="auto_fee_confirmation" ${settings?.auto_fee_confirmation!==false?'checked':''}> Automatically confirm successful fee payments</label><label style="display:flex;gap:.5rem;align-items:center"><input style="width:auto" type="checkbox" name="auto_attendance_absence" ${settings?.auto_attendance_absence!==false?'checked':''}> Send absence SMS when a teacher saves attendance</label><button class="btn primary">Save SMS settings</button></form><hr style="border:0;border-top:1px solid var(--stone);margin:1.25rem 0"><h3>Test TalkSasa</h3><div class="row"><div class="col field"><label>Test phone</label><input id="smsTestPhone" placeholder="0712345678"></div><div class="col field"><label>Test message</label><input id="smsTestMessage" value="Radari test SMS from ${esc(state.school?.name||'your school')}. TalkSasa is connected."></div></div><button class="btn secondary" id="smsTestBtn">Send test SMS</button></div>`;$('#smsSettingsForm').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.target);const row={school_id:sid,enabled:fd.get('enabled')==='on',monthly_limit:+fd.get('monthly_limit')||0,duplicate_window_minutes:+fd.get('duplicate_window_minutes')||30,auto_fee_confirmation:fd.get('auto_fee_confirmation')==='on',auto_attendance_absence:fd.get('auto_attendance_absence')==='on',updated_by:state.profile.id,updated_at:new Date().toISOString()};const {error}=await sb.from('sms_settings').upsert(row,{onConflict:'school_id'});if(error)toast(error.message,true);else{toast('SMS settings saved.');modules.sms(m);}};$('#smsTestBtn').onclick=()=>invokeSms({category:'test',recipient:$('#smsTestPhone').value,message:$('#smsTestMessage').value},$('#smsTestBtn'));};
+  const activate=btn=>{$$('.tabs button').forEach(x=>x.classList.remove('active'));btn.classList.add('active');};
+  $('#smsComposeTab').onclick=()=>{activate($('#smsComposeTab'));renderCompose();};$('#smsHistoryTab').onclick=()=>{activate($('#smsHistoryTab'));renderHistory();};if($('#smsTemplatesTab'))$('#smsTemplatesTab').onclick=()=>{activate($('#smsTemplatesTab'));renderTemplates();};if($('#smsSettingsTab'))$('#smsSettingsTab').onclick=()=>{activate($('#smsSettingsTab'));renderSettings();};renderCompose();
 };
 
 /* --- KNEC SBA EXPORT --- */
@@ -7120,6 +7252,7 @@ function isInstalledApp(){
 }
 
 async function boot(){
+  if(location.hash.startsWith('#staff-otp')){ viewStaffOtp(); return; }
   if(location.hash.includes('type=signup')){
     await sb.auth.signOut();
     history.replaceState(null,'',window.location.href.split('#')[0]);

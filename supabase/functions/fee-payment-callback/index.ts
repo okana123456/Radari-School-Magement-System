@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { sendSchoolMessages } from "../_shared/talksasa.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -41,6 +42,33 @@ function stripPrefix(account: string, prefix = "") {
 
 function isUuid(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+async function sendFeeConfirmationSms(supabase: any, payment: any, amount: number, receipt: string | null) {
+  if (!payment?.school_id || !payment?.student_id) return;
+  const [{ data: student }, { data: school }, { data: templateRow }, { data: balances = [] }] = await Promise.all([
+    supabase.from("students").select("id,full_name,contact_phone,contact_phone2,parent_id").eq("id", payment.student_id).maybeSingle(),
+    supabase.from("schools").select("id,name").eq("id", payment.school_id).maybeSingle(),
+    supabase.from("sms_templates").select("body").eq("school_id", payment.school_id).eq("category", "fee_confirmation").order("is_system", { ascending: false }).limit(1).maybeSingle(),
+    supabase.from("fee_balances").select("balance").eq("student_id", payment.student_id),
+  ]);
+  if (!student || !school) return;
+  let phone = student.contact_phone || student.contact_phone2 || "";
+  if (!phone && student.parent_id) {
+    const { data: parent } = await supabase.from("users").select("phone").eq("id", student.parent_id).maybeSingle();
+    phone = parent?.phone || "";
+  }
+  const balance = balances.reduce((sum: number, row: any) => sum + Number(row.balance || 0), 0);
+  const template = templateRow?.body || "Dear parent, KSh {amount} has been received for {student}. Receipt: {receipt}. Balance: KSh {balance}. Thank you.";
+  const templateValues: Record<string, string> = {
+    amount: Number(amount || 0).toLocaleString("en-KE"), student: student.full_name,
+    receipt: receipt || "N/A", balance: Number(balance || 0).toLocaleString("en-KE"), school: school.name,
+  };
+  const message = template.replace(/\{([a-z_]+)\}/gi, (_: string, key: string) => templateValues[key] ?? "");
+  await sendSchoolMessages(supabase, {
+    schoolId: payment.school_id, category: "fee_confirmation", requiredSetting: "auto_fee_confirmation",
+    items: [{ recipient: phone, recipientName: student.full_name, studentId: student.id, message }],
+  });
 }
 
 async function allocatePayment(supabase: any, payment: any, amount: number) {
@@ -213,6 +241,8 @@ async function handleManualPaybillCallback(supabase: any, body: any) {
       : "Manual Paybill payment saved as credit",
   }).eq("id", payment.id);
 
+  await sendFeeConfirmationSms(supabase, payment, amount, receipt);
+
   return callbackAccepted("Manual Paybill payment allocated");
 }
 
@@ -276,6 +306,8 @@ Deno.serve(async (req) => {
       excess_amount: allocation.excess,
       raw_callback: body,
     }).eq("id", payment.id);
+
+    await sendFeeConfirmationSms(supabase, payment, amount, receipt ? String(receipt) : null);
 
     return json({ ok: true, message: "Fee payment allocated.", allocation });
   } catch (error) {
