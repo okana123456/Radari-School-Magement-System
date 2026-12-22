@@ -3357,6 +3357,17 @@ modules.grading = async (m)=>{
     : schoolGradeList(allStudents, allStrands);
   const teacherStreams=assignedTeacherStreams();
   const canManageSubjects=['admin','headteacher','teacher'].includes(state.profile.role);
+  const schoolLocks=!isIndividualTeacherWorkspace();
+  const adminLocks=schoolLocks && ['admin','headteacher'].includes(state.profile.role);
+  let resultManager=null;
+  let resultLockAvailable=false;
+  if(schoolLocks){
+    const {data,error}=await sb.from('school_result_managers').select('user_id').eq('school_id',sid).maybeSingle();
+    resultManager=data;
+    resultLockAvailable=!error;
+  }
+  const manageLocks=adminLocks || (schoolLocks && resultManager?.user_id===state.profile.id);
+  const periodLocked=lock=>!!(lock?.locked || (lock?.deadline && lock.deadline<new Date().toLocaleDateString('sv-SE',{timeZone:'Africa/Nairobi'})));
 
   m.innerHTML=`
     <div class="section-title" style="margin-bottom:.85rem">
@@ -3393,17 +3404,106 @@ modules.grading = async (m)=>{
       </div>
     </div>
 
+    ${schoolLocks?`<div class="card" id="resultLockPanel"></div>`:''}
     <div id="gradingBody"></div>`;
 
+  async function refreshResultLockPanel(){
+    const panel=$('#resultLockPanel');
+    if(!panel) return;
+    if(!resultLockAvailable){panel.innerHTML=adminLocks?'<p class="small muted">Run the result-editing lock database setup to enable school grading deadlines.</p>':'';panel.hidden=!adminLocks;return;}
+    const term=+$('#t').value, year=+$('#y').value;
+    const {data:lock,error}=await sb.from('school_result_locks').select('deadline,locked').eq('school_id',sid).eq('term',term).eq('year',year).maybeSingle();
+    if(error){panel.textContent='Could not check result editing status.';return;}
+    panel.innerHTML=`<h3>Result editing · Term ${term}, ${year}</h3><p class="small ${periodLocked(lock)?'':'muted'}">${periodLocked(lock)?'Results are locked. Contact the DOS or administrator to reopen them.':lock?.deadline?'Editing closes after '+esc(lock.deadline)+' (Kenya time).':'Results are open for editing.'}</p>
+      ${manageLocks?`<div class="row"><div class="col field"><label for="resultDeadline">Last day to enter or edit marks</label><input type="date" id="resultDeadline" value="${esc(lock?.deadline||'')}"></div></div><div style="display:flex;gap:.5rem;flex-wrap:wrap"><button type="button" class="btn primary" id="saveResultDeadline">Save deadline</button><button type="button" class="btn secondary" id="lockResultsNow">Lock now</button><button type="button" class="btn secondary" id="reopenResults">Reopen results</button></div>`:''}
+      ${adminLocks?'<hr><div class="field"><label for="resultDOS">Director of Studies (DOS)</label><select id="resultDOS"><option value="">No designated DOS</option></select></div><button class="btn secondary" id="saveResultDOS">Save DOS</button>':''}`;
+    const saveLock=async (deadline,locked)=>{
+      const {error}=await sb.from('school_result_locks').upsert({school_id:sid,term,year,deadline,locked},{onConflict:'school_id,term,year'});
+      if(error){toast(error.message,true);return;}
+      toast('Result editing settings saved.');
+      preserveGradingDraft();
+      await refreshResultLockPanel();
+      $('#load').click();
+    };
+    if(manageLocks){
+      $('#saveResultDeadline').onclick=()=>saveLock($('#resultDeadline').value||null,!!lock?.locked);
+      $('#lockResultsNow').onclick=()=>saveLock($('#resultDeadline').value||null,true);
+      $('#reopenResults').onclick=()=>saveLock(null,false);
+    }
+    if(adminLocks){
+      const {data:staff=[]}=await sb.from('users').select('id,full_name').eq('school_id',sid).eq('role','teacher').order('full_name');
+      const select=$('#resultDOS');
+      if(!select)return;
+      staff.forEach(person=>select.add(new Option(person.full_name||'Teacher',person.id)));
+      select.value=resultManager?.user_id||'';
+      $('#saveResultDOS').onclick=async()=>{
+        const user_id=select.value;
+        const {error}=await (user_id?sb.from('school_result_managers').upsert({school_id:sid,user_id},{onConflict:'school_id'}):sb.from('school_result_managers').delete().eq('school_id',sid));
+        if(error){toast(error.message,true);return;}
+        resultManager=user_id?{user_id}:null;
+        toast('DOS saved.');
+      };
+    }
+  }
+
+  const quickEntry=document.createElement('div');
+  quickEntry.className='card';
+  quickEntry.innerHTML=`<h3>Add learners for this class</h3>
+    <p class="small muted">Choose the grade and stream above. Type or paste one learner name per line, then add them to the mark sheet.</p>
+    <form id="gradingLearnerForm" class="stack">
+      <div class="field"><label for="gradingLearnerNames">Learner names</label><textarea id="gradingLearnerNames" rows="4" placeholder="Mary Wanjiku&#10;James Otieno" required></textarea></div>
+      <div><button class="btn primary" type="submit"><i class="ti ti-user-plus"></i> Add learners and load marks</button></div>
+    </form>`;
+  $('#gradingBody').before(quickEntry);
+  let preserveGradingDraft=()=>{};
+  if(schoolLocks){
+    $('#t').addEventListener('change',refreshResultLockPanel);
+    $('#y').addEventListener('change',refreshResultLockPanel);
+    refreshResultLockPanel();
+  }
+  $('#gradingLearnerForm').onsubmit=async e=>{
+    e.preventDefault();
+    const grade=$('#g').value, stream=$('#s').value.trim();
+    if(!grade){toast('Choose a grade first.',true);return;}
+    if(isSchoolTeacher() && (!assignedTeacherGrades().includes(grade) || (teacherStreams.length && !teacherStreams.includes(stream)))){
+      toast('Choose one of your assigned grades and streams.',true);return;
+    }
+    const names=[...new Map($('#gradingLearnerNames').value.split(/\r?\n/).map(name=>name.trim()).filter(Boolean).map(name=>[name.toLowerCase(),name])).values()];
+    if(!names.length){toast('Enter at least one learner name.',true);return;}
+    const button=e.target.querySelector('button');
+    button.disabled=true;
+    try{
+      const {data:existing,error:lookupError}=await sb.from('students').select('full_name,stream').eq('school_id',sid).eq('grade',grade);
+      if(lookupError) throw lookupError;
+      const existingNames=new Set((existing||[]).filter(s=>(s.stream||'').trim().toLowerCase()===stream.toLowerCase()).map(s=>(s.full_name||'').trim().toLowerCase()));
+      const rows=names.filter(name=>!existingNames.has(name.toLowerCase())).map(full_name=>({school_id:sid,full_name,grade,stream}));
+      if(rows.length){
+        const {error}=await sb.from('students').insert(rows);
+        if(error) throw error;
+      }
+      preserveGradingDraft();
+      $('#gradingLearnerNames').value='';
+      toast(rows.length?`Added ${rows.length} learners. ${names.length-rows.length} already existed.`:'These learners already exist. Loading the class.');
+      $('#load').click();
+    }catch(error){toast('Could not add learners: '+error.message,true);}
+    finally{button.disabled=false;}
+  };
+
   $('#load').onclick=async()=>{
+    preserveGradingDraft=()=>{};
     const grade=$('#g').value, stream=$('#s').value.trim(),
           testNum=+$('#testSel').value, term=+$('#t').value, year=+$('#y').value;
     saveTeacherPrefs({grade,stream,test:testNum,term,year});
     const testLabel=TESTS[testNum-1];
+    let readOnlyResults=false;
+    if(schoolLocks && resultLockAvailable){
+      const {data:lock,error}=await sb.from('school_result_locks').select('deadline,locked').eq('school_id',sid).eq('term',term).eq('year',year).maybeSingle();
+      readOnlyResults=!!error || periodLocked(lock);
+    }
     const learningAreas=schoolLearningAreas(grade, allStrands);
 
     // Load students
-    let sq=sb.from('students').select('id,full_name,admission_number')
+    let sq=sb.from('students').select('id,full_name,admission_number,grade,stream')
       .eq('school_id',sid).eq('grade',grade).order('full_name');
     if(stream) sq=sq.eq('stream',stream);
     const {data:rawStudents=[]}=await sq;
@@ -3496,7 +3596,8 @@ modules.grading = async (m)=>{
             <button class="btn secondary" id="downloadGrades"><i class="ti ti-download"></i> Download Excel</button>
             <button class="btn secondary" id="pasteMarks"><i class="ti ti-clipboard"></i> Paste Excel marks</button>
             <button class="btn secondary" id="undoGrade" disabled><i class="ti ti-arrow-back-up"></i> Undo</button>
-            <button class="btn primary" id="saveGrades"><i class="ti ti-device-floppy"></i> Save</button>
+            <button class="btn primary" id="saveGrades" ${readOnlyResults?'disabled':''}><i class="ti ti-device-floppy"></i> ${readOnlyResults?'Results locked':'Save'}</button>
+            ${canAccessRoute('reports')?`<button class="btn secondary" id="gradingReports"><i class="ti ti-file-text"></i> Report cards</button>`:''}
             <span id="gradingSaveState" class="save-state">Draft ready</span>
           </div>
         </div>
@@ -3541,12 +3642,14 @@ modules.grading = async (m)=>{
     const gradeInputs=()=>[...document.querySelectorAll('#gradeTable .pct-inp')];
     const saveDraft=()=>{
       const values={}; gradeInputs().forEach(inp=>values[`${inp.closest('tr').dataset.sid}__${inp.dataset.la}`]=inp.value);
+      document.querySelectorAll('#gradeTable .remark-inp').forEach(inp=>values[`remark__${inp.closest('tr').dataset.sid}__${inp.dataset.la}`]=inp.value);
       localStorage.setItem(draftKey,JSON.stringify(values));
       const el=$('#gradingSaveState'); if(el){el.textContent='Draft saved on device';el.className='save-state saved';}
     };
     const restoreDraft=()=>{
       let values={}; try{values=JSON.parse(localStorage.getItem(draftKey)||'{}');}catch(_){values={};}
       gradeInputs().forEach(inp=>{const key=`${inp.closest('tr').dataset.sid}__${inp.dataset.la}`;if(Object.prototype.hasOwnProperty.call(values,key)) inp.value=values[key];});
+      document.querySelectorAll('#gradeTable .remark-inp').forEach(inp=>{const key=`remark__${inp.closest('tr').dataset.sid}__${inp.dataset.la}`;if(Object.prototype.hasOwnProperty.call(values,key)) inp.value=values[key];});
       gradeInputs().forEach(inp=>inp.dispatchEvent(new Event('input',{bubbles:true})));
       if(Object.keys(values).length){const el=$('#gradingSaveState');el.textContent='Draft restored';el.className='save-state saved';}
     };
@@ -3565,7 +3668,19 @@ modules.grading = async (m)=>{
         if(inputs[next]){e.preventDefault();inputs[next].focus();inputs[next].select();}
       });
     });
-    restoreDraft(); wireGradeEntry();
+    if(!readOnlyResults){restoreDraft(); wireGradeEntry();}
+    else{
+      $('#gradeTable').querySelectorAll('input,textarea').forEach(input=>input.disabled=true);
+      $$('.max-inp').forEach(input=>input.disabled=true);
+      $('#pasteMarks').disabled=true;
+    }
+    preserveGradingDraft=()=>{if(!readOnlyResults){clearTimeout(draftTimer);saveDraft();}};
+    if($('#gradingReports')) $('#gradingReports').onclick=()=>{
+      if(!confirm('Open report cards for this class? Report cards use saved marks.')) return;
+      preserveGradingDraft();
+      state.gradingReportPeriod={grade,stream,term,year};
+      navigate('reports');
+    };
     const pasteGrid=text=>{
       const rows=String(text||'').trim().split(/\r?\n/).map(r=>r.split('\t'));
       const inputs=gradeInputs(); const cols=displayAreas.length;
@@ -3694,6 +3809,7 @@ modules.grading = async (m)=>{
         return;
       }
       localStorage.removeItem(draftKey);
+      clearTimeout(draftTimer);
       trackTeacherEvent('grading_saved',{grade,stream:stream||null,test:testNum,term,year,records:toUpsert.length});
       toast(`Saved ${toUpsert.length} score${toUpsert.length>1?'s':''} for ${testLabel}.`);
       $('#load').click();
@@ -5815,6 +5931,8 @@ function printFeeStatement(student_id, studentName, balances){
 modules.reports = async (m)=>{
   const sid=state.profile.school_id;
   const role=state.profile.role;
+  const gradingPeriod=state.gradingReportPeriod;
+  delete state.gradingReportPeriod;
   if(isSchoolTeacher() && !isClassTeacher()){
     toast('Report cards are available to class teachers and school admins.', true);
     navigate('dashboard');
@@ -5881,6 +5999,13 @@ modules.reports = async (m)=>{
     });
   }
   $('#stuSearch').oninput=e=>renderResults(e.target.value);
+  if(gradingPeriod){
+    $('#t').value=String(gradingPeriod.term);
+    $('#y').value=String(gradingPeriod.year);
+    students=students.filter(s=>s.grade===gradingPeriod.grade && (!gradingPeriod.stream || s.stream===gradingPeriod.stream));
+    $('#stuSearch').value=gradingPeriod.grade;
+    renderResults(gradingPeriod.grade);
+  }
   $('#clearStu').onclick=()=>{
     selectedId=null; $('#stuId').value='';
     $('#selectedStu').style.display='none';
@@ -7445,6 +7570,9 @@ async function syncOfflineQueue(){
   if(!error){
     localStorage.removeItem(OFFLINE_KEY);
     toast(`Synced ${q.length} offline score(s) to the server.`);
+  }
+  else if(String(error.message||'').includes('Results are locked')){
+    toast('Some offline marks cannot sync because the term is locked. Ask the DOS or administrator to reopen the term.',true);
   }
 }
 function enqueueAttendance(rows=[]){
