@@ -64,8 +64,10 @@ export async function sendSchoolMessages(admin: any, input: {
   items: SmsItem[];
   requiredSetting?: "auto_fee_confirmation" | "auto_attendance_absence" | null;
 }) {
-  const { data: settings } = await admin.from("sms_settings").select("*").eq("school_id", input.schoolId).maybeSingle();
-  if (!settings?.enabled) return { ok: false, disabled: true, message: "SMS is disabled by the school administrator." };
+  const { data: settings, error: settingsError } = await admin.from("sms_settings").select("*").eq("school_id", input.schoolId).maybeSingle();
+  if (settingsError) return { ok: false, settingsError: true, message: `Could not read the school's SMS settings: ${settingsError.message}` };
+  if (!settings) return { ok: false, settingsMissing: true, message: "SMS settings are missing for this school. Open SMS Settings and save them once." };
+  if (settings.enabled !== true) return { ok: false, disabled: true, message: "SMS sending is switched off. An administrator can enable it under SMS Settings." };
   if (input.requiredSetting && settings[input.requiredSetting] !== true) {
     return { ok: false, disabled: true, message: "This automatic SMS type is disabled." };
   }
@@ -221,7 +223,7 @@ Deno.serve(async (req) => {
       const recipient = normalizeKenyanPhone(body.recipient || profile.phone);
       if (!recipient) return json({ ok: false, message: "Enter a valid Kenyan test phone number." }, 400);
       const result = await sendSchoolMessages(admin, { schoolId: school.id, sentBy: profile.id, category, items: [{ recipient, recipientName: profile.full_name, message: template || `Radari test SMS from ${school.name}. Messaging is connected.` }] });
-      return json(result, result.ok ? 200 : 400);
+      return json(result);
     }
 
     if (category === "staff_announcement") {
@@ -229,7 +231,7 @@ Deno.serve(async (req) => {
       const { data: staff = [] } = await admin.from("teachers").select("id,full_name,phone").eq("school_id", school.id).eq("employment_status", "active");
       const items = staff.map((person: any) => ({ recipient: person.phone, recipientName: person.full_name, message: renderTemplate(template, { school: school.name, message: text(body.announcement || body.message) }) }));
       const result = await sendSchoolMessages(admin, { schoolId: school.id, sentBy: profile.id, category, items });
-      return json(result, result.ok ? 200 : 400);
+      return json(result);
     }
 
     let studentsQuery = admin.from("students").select("id,full_name,grade,stream,parent_id,contact_phone,contact_phone2,admission_number").eq("school_id", school.id);
@@ -304,7 +306,7 @@ Deno.serve(async (req) => {
       ? "auto_attendance_absence"
       : category === "fee_confirmation" && body.automatic ? "auto_fee_confirmation" : null;
     const result = await sendSchoolMessages(admin, { schoolId: school.id, sentBy: profile.id, category, items, requiredSetting });
-    return json(result, result.ok ? 200 : 400);
+    return json(result);
   } catch (error) {
     return json({ ok: false, message: error instanceof Error ? error.message : String(error) }, 500);
   }

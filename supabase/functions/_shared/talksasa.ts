@@ -62,8 +62,10 @@ export async function sendSchoolMessages(admin: any, input: {
   items: SmsItem[];
   requiredSetting?: "auto_fee_confirmation" | "auto_attendance_absence" | null;
 }) {
-  const { data: settings } = await admin.from("sms_settings").select("*").eq("school_id", input.schoolId).maybeSingle();
-  if (!settings?.enabled) return { ok: false, disabled: true, message: "SMS is disabled by the school administrator." };
+  const { data: settings, error: settingsError } = await admin.from("sms_settings").select("*").eq("school_id", input.schoolId).maybeSingle();
+  if (settingsError) return { ok: false, settingsError: true, message: `Could not read the school's SMS settings: ${settingsError.message}` };
+  if (!settings) return { ok: false, settingsMissing: true, message: "SMS settings are missing for this school. Open SMS Settings and save them once." };
+  if (settings.enabled !== true) return { ok: false, disabled: true, message: "SMS sending is switched off. An administrator can enable it under SMS Settings." };
   if (input.requiredSetting && settings[input.requiredSetting] !== true) {
     return { ok: false, disabled: true, message: "This automatic SMS type is disabled." };
   }

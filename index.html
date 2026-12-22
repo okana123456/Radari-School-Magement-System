@@ -6347,9 +6347,9 @@ modules.sms = async (m)=>{
     if(button){button.disabled=false;button.textContent='Send SMS';}
     if(error||data?.ok===false){
       let message=data?.message||'';
-      if(!message && error?.context){
+      if(!message && error?.context && !error.context.bodyUsed){
         try{
-          const response=error.context.clone?error.context.clone():error.context;
+          const response=error.context.clone ? error.context.clone() : error.context;
           const payload=await response.json();
           message=payload?.message||payload?.error||'';
         }catch(_){
@@ -6380,6 +6380,26 @@ modules.sms = async (m)=>{
   const renderHistory=()=>{$('#smsPanel').innerHTML=`<div class="card"><div class="section-title"><div><h3>SMS history</h3><p class="small muted">Accepted messages are queued for delivery. The status changes to delivered after confirmation from the mobile network.</p></div></div>${history.length?`<div class="owner-table-wrap"><table><thead><tr><th>Time</th><th>Recipient</th><th>Type</th><th>Message</th><th>Status</th><th>Reference</th></tr></thead><tbody>${history.map(x=>`<tr><td class="small">${new Date(x.created_at).toLocaleString('en-GB')}</td><td>${esc(x.recipient_name||x.recipient)}<div class="small muted">${esc(x.recipient)}</div></td><td>${esc(x.category.replace(/_/g,' '))}</td><td class="small">${esc(x.message.slice(0,120))}${x.message.length>120?'...':''}</td><td><span class="badge ${statusBadge(x.provider_status)}">${esc(x.provider_status)}</span></td><td class="small muted">${esc(x.provider_reference||'--')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty"><i class="ti ti-message-2"></i><div>No SMS messages yet.</div></div>'}</div>`;};
   const renderTemplates=()=>{$('#smsPanel').innerHTML=`<div class="row" style="align-items:flex-start"><div class="col card"><h3>Message templates</h3>${templates.map(t=>`<div style="padding:.7rem 0;border-bottom:1px solid var(--stone)"><b>${esc(t.name)}</b><div class="small muted">${esc(t.category.replace(/_/g,' '))}</div><div class="small">${esc(t.body)}</div>${!t.is_system?`<button class="link-btn delete-sms-template" data-id="${t.id}" style="margin-top:.35rem">Delete</button>`:''}</div>`).join('')}</div><div class="col card"><h3>Create template</h3><form id="smsTemplateForm" class="stack"><div class="field"><label>Name</label><input name="name" required></div><div class="field"><label>Category</label><select name="category">${[['custom','Custom'],...categoryOptions].map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></div><div class="field"><label>Message</label><textarea name="body" rows="6" required></textarea></div><button class="btn primary">Save template</button></form></div></div>`;$('#smsTemplateForm').onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.school_id=sid;f.created_by=state.profile.id;const {error}=await sb.from('sms_templates').insert(f);if(error)toast(error.message,true);else{toast('Template saved.');modules.sms(m);}};$$('.delete-sms-template').forEach(btn=>btn.onclick=async()=>{if(!confirm('Delete this template?'))return;const {error}=await sb.from('sms_templates').delete().eq('id',btn.dataset.id);if(error)toast(error.message,true);else modules.sms(m);});};
   const renderSettings=()=>{$('#smsPanel').innerHTML=`<div class="card" style="max-width:720px"><h3>SMS controls</h3><form id="smsSettingsForm" class="stack"><label style="display:flex;gap:.5rem;align-items:center"><input style="width:auto" type="checkbox" name="enabled" ${settings?.enabled?'checked':''}> Enable SMS sending for this school</label><div class="row"><div class="col field"><label>Monthly message limit</label><input type="number" name="monthly_limit" min="0" value="${limit}"></div><div class="col field"><label>Duplicate prevention window (minutes)</label><input type="number" name="duplicate_window_minutes" min="1" max="1440" value="${settings?.duplicate_window_minutes||30}"></div></div><label style="display:flex;gap:.5rem;align-items:center"><input style="width:auto" type="checkbox" name="auto_fee_confirmation" ${settings?.auto_fee_confirmation!==false?'checked':''}> Automatically confirm successful fee payments</label><label style="display:flex;gap:.5rem;align-items:center"><input style="width:auto" type="checkbox" name="auto_attendance_absence" ${settings?.auto_attendance_absence!==false?'checked':''}> Send absence SMS when a teacher saves attendance</label><button class="btn primary">Save SMS settings</button></form><hr style="border:0;border-top:1px solid var(--stone);margin:1.25rem 0"><h3>Test SMS</h3><div class="row"><div class="col field"><label>Test phone</label><input id="smsTestPhone" placeholder="0712345678"></div><div class="col field"><label>Test message</label><input id="smsTestMessage" value="Radari test SMS from ${esc(state.school?.name||'your school')}. Messaging is connected."></div></div><button class="btn secondary" id="smsTestBtn">Send test SMS</button></div>`;$('#smsSettingsForm').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.target);const row={school_id:sid,enabled:fd.get('enabled')==='on',monthly_limit:+fd.get('monthly_limit')||0,duplicate_window_minutes:+fd.get('duplicate_window_minutes')||30,auto_fee_confirmation:fd.get('auto_fee_confirmation')==='on',auto_attendance_absence:fd.get('auto_attendance_absence')==='on',updated_by:state.profile.id,updated_at:new Date().toISOString()};const {error}=await sb.from('sms_settings').upsert(row,{onConflict:'school_id'});if(error)toast(error.message,true);else{toast('SMS settings saved.');modules.sms(m);}};$('#smsTestBtn').onclick=()=>invokeSms({category:'test',recipient:$('#smsTestPhone').value,message:$('#smsTestMessage').value},$('#smsTestBtn'));};
+  $('#smsPanel').addEventListener('change',async e=>{
+    const toggle=e.target.closest?.('input[name="enabled"]');
+    if(!toggle) return;
+    const enabled=toggle.checked;
+    toggle.disabled=true;
+    const {error}=await sb.from('sms_settings').upsert({
+      school_id:sid,
+      enabled,
+      updated_by:state.profile.id,
+      updated_at:new Date().toISOString(),
+    },{onConflict:'school_id'});
+    toggle.disabled=false;
+    if(error){
+      toggle.checked=!enabled;
+      toast('Could not change SMS status: '+error.message,true);
+      return;
+    }
+    if(settings) settings.enabled=enabled;
+    toast(enabled?'SMS sending enabled.':'SMS sending switched off.');
+  });
   const activate=btn=>{$$('.tabs button').forEach(x=>x.classList.remove('active'));btn.classList.add('active');};
   $('#smsComposeTab').onclick=()=>{activate($('#smsComposeTab'));renderCompose();};$('#smsHistoryTab').onclick=()=>{activate($('#smsHistoryTab'));renderHistory();};if($('#smsTemplatesTab'))$('#smsTemplatesTab').onclick=()=>{activate($('#smsTemplatesTab'));renderTemplates();};if($('#smsSettingsTab'))$('#smsSettingsTab').onclick=()=>{activate($('#smsSettingsTab'));renderSettings();};renderCompose();
 };
