@@ -1720,7 +1720,7 @@ const NAV_GROUPS = [
     { id:'knec',        label:'KNEC SBA Export',  icon:'ti-table-export',     roles:['admin','headteacher'] },
   ]},
   { label:'Account', items:[
-    { id:'settings',    label:'Settings',         icon:'ti-settings',         roles:['admin','headteacher','teacher','finance'] },
+    { id:'settings',    label:'Settings',         icon:'ti-settings',         roles:['admin','headteacher','teacher','finance','parent'] },
   ]},
 ];
 
@@ -1826,7 +1826,7 @@ function viewShell(){
     </div>
   </div>`;
   if(role==='teacher') document.body.insertAdjacentHTML('beforeend',`<div class="teacher-quickbar" aria-label="Teacher quick actions"><button data-quick-route="attendance"><i class="ti ti-calendar-check"></i>Attendance</button><button data-quick-route="grading"><i class="ti ti-clipboard-check"></i>Marks</button><button data-quick-route="sms"><i class="ti ti-message-2"></i>SMS</button><button data-quick-route="assignments"><i class="ti ti-notebook"></i>Work</button></div>`);
-  $('#signOut').onclick = async (e)=>{e.preventDefault(); await sb.auth.signOut(); location.reload();};
+  $('#signOut').onclick = async (e)=>{e.preventDefault(); await signOutCurrentAccount();};
   $('#menuBtn').onclick = ()=>{ $('#sidebar').classList.add('open'); $('#scrim').classList.add('show'); };
   $('#scrim').onclick   = ()=>{ $('#sidebar').classList.remove('open'); $('#scrim').classList.remove('show'); };
   $$('.nav a').forEach(a=>a.onclick=(e)=>{e.preventDefault(); navigate(a.dataset.route);});
@@ -1834,6 +1834,17 @@ function viewShell(){
   wireInstallButton();
   updateOnlineState();
   render();
+}
+
+async function signOutCurrentAccount(button=null){
+  if(button){button.disabled=true;button.innerHTML='<i class="ti ti-loader-2"></i> Logging out...';}
+  const {error}=await sb.auth.signOut();
+  if(error){
+    if(button){button.disabled=false;button.innerHTML='<i class="ti ti-logout"></i> Log out';}
+    toast('Could not log out: '+error.message,true);
+    return;
+  }
+  location.reload();
 }
 
 function updateOnlineState(){
@@ -6876,6 +6887,11 @@ modules.settings = async (m)=>{
         <h3>Owner tools</h3>
         <p class="small muted">Manage subscription prices, free months, expiry dates and teacher device resets.</p>
         <button class="btn primary" id="openOwnerPage">Open subscription control</button>
+      </div>
+      <div class="card" style="max-width:560px;border-color:var(--terracotta)">
+        <h3>Account</h3>
+        <p class="small muted">Sign out of this account on this device.</p>
+        <button class="btn secondary" id="settingsLogout" style="color:var(--terracotta);border-color:var(--terracotta);min-height:44px"><i class="ti ti-logout"></i> Log out</button>
       </div>`;
     $('#p').onsubmit=async(e)=>{
       e.preventDefault();
@@ -6884,6 +6900,7 @@ modules.settings = async (m)=>{
       if(error) toast(error.message,true); else { toast('Saved'); Object.assign(state.profile,f); }
     };
     $('#openOwnerPage').onclick=()=>navigate('owner');
+    $('#settingsLogout').onclick=()=>signOutCurrentAccount($('#settingsLogout'));
     return;
   }
   m.innerHTML = `<h1>Settings</h1>
@@ -6894,6 +6911,11 @@ modules.settings = async (m)=>{
         <div class="field"><label>Phone</label><input name="phone" value="${esc(state.profile.phone||'')}"></div>
         <div><button class="btn primary">Save</button></div>
       </form>
+    </div>
+    <div class="card" style="max-width:560px;border-color:var(--terracotta)">
+      <h3>Account</h3>
+      <p class="small muted">Signed in as <b>${esc(state.profile.email||state.profile.full_name||'this account')}</b>. Sign out safely when you finish.</p>
+      <button class="btn secondary" id="settingsLogout" style="color:var(--terracotta);border-color:var(--terracotta);min-height:44px"><i class="ti ti-logout"></i> Log out</button>
     </div>
     <div class="card" style="max-width:560px">
       <h3>Your school</h3>
@@ -6976,6 +6998,7 @@ modules.settings = async (m)=>{
     const { error } = await sb.from('users').update(f).eq('id',state.profile.id);
     if(error) toast(error.message,true); else { toast('Saved'); Object.assign(state.profile, f); }
   };
+  $('#settingsLogout').onclick=()=>signOutCurrentAccount($('#settingsLogout'));
   if($('#runTeacherSetup')) $('#runTeacherSetup').onclick=()=>{localStorage.removeItem(teacherOnboardingKey());showTeacherOnboarding();};
   $$('.remove-own-device').forEach(btn=>btn.onclick=async()=>{
     if(!confirm('Remove this trusted device? You may need to sign in again on it.')) return;

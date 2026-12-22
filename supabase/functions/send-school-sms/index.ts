@@ -34,7 +34,7 @@ Deno.serve(async (req) => {
     if (!authUser) return json({ ok: false, message: "Your session expired." }, 401);
     const { data: profile } = await admin.from("users").select("id,school_id,role,full_name,phone").eq("id", authUser.id).maybeSingle();
     if (!profile?.school_id) return json({ ok: false, message: "Account is not linked to a school." }, 403);
-    const { data: school } = await admin.from("schools").select("id,name").eq("id", profile.school_id).maybeSingle();
+    const { data: school } = await admin.from("schools").select("id,name,type").eq("id", profile.school_id).maybeSingle();
     if (!school) return json({ ok: false, message: "School not found." }, 404);
 
     const category = text(body.category || "custom").toLowerCase();
@@ -46,10 +46,11 @@ Deno.serve(async (req) => {
     if (!adminRoles.includes(profile.role) && !["finance", "teacher"].includes(profile.role)) return json({ ok: false, message: "You are not allowed to send school SMS." }, 403);
 
     let allowedGrades: string[] | null = null;
-    if (profile.role === "teacher") {
+    const individualTeacherWorkspace = String(school.type || "").toLowerCase().includes("individual");
+    if (profile.role === "teacher" && !individualTeacherWorkspace) {
       const { data: teacher } = await admin.from("teachers").select("classes_taught,class_teacher_grade").eq("school_id", school.id).eq("user_id", profile.id).maybeSingle();
       allowedGrades = [...new Set([...splitList(teacher?.classes_taught), teacher?.class_teacher_grade].filter(Boolean))];
-      if (!allowedGrades.length) return json({ ok: false, message: "Your teaching classes have not been assigned." }, 403);
+      if (!allowedGrades.length) return json({ ok: false, message: "Ask the school administrator to assign at least one class before sending messages." }, 403);
     }
 
     const grade = text(body.grade);
